@@ -126,6 +126,15 @@ struct cam_actuator_ctrl_t {
 	bool is_deferred_park_lens;
 	struct completion park_lens_complete;
 	struct list_head read_buf_list;
+#ifdef CONFIG_MOT_DRV_OIS_AF_USE_SAME_IC
+	bool af_ois_use_same_ic;
+#endif
+#ifdef CONFIG_MOT_DRV_OIS_AF_DRIFT
+	bool af_drift_supported;
+#endif
+#ifdef CONFIG_MOT_DRV_AF_NOISE_ELIMINATION
+	bool is_multi_user_supported;
+#endif
 };
 
 /**

@@ -1355,7 +1355,11 @@ void cam_hfi_deinit(int client_handle)
 	memset(&hfi->ops, 0, sizeof(struct hfi_ops));
 	hfi->smem_size = 0;
 	hfi->uncachedheap_size = 0;
+#ifdef CONFIG_MOT_STABILITY_FIXES
+	memset(hfi->msgpacket_buf, 0, ICP_HFI_MAX_MSG_SIZE_IN_WORDS * sizeof(uint32_t));
+#else
 	memset(hfi->msgpacket_buf, 0, sizeof(ICP_HFI_MAX_MSG_SIZE_IN_WORDS));
+#endif
 	hfi->priv = NULL;
 	hfi->dbg_lvl = 0;
 }

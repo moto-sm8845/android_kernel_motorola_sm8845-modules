@@ -13,6 +13,18 @@
 #define OIS_ENDIANNESS_MASK_FW              0x0F
 #define OIS_ENDIANNESS_MASK_INPUTPARAM      0xF0
 
+#ifdef CONFIG_MOT_DRV_OIS_EARLY_UPGRADE_FW
+#define QCOM_OIS_FW_DL_FLAG                    1
+#define MOT_OIS_FW_DL_FLAG                     2
+#define MOT_OIS_FW_DL_EARLY_FLAG               3
+#endif
+
+#ifdef CONFIG_MOT_DRV_OIS_EARLY_UPGRADE_FW
+#define MOT_CAM_OIS_PACKET_OPCODE_OIS_FW_UPGRADE    20     /* keep same with HAL opcode MotCSLPacketOpcodesOisFwUpgrade */
+#endif
+#ifdef CONFIG_MOT_DRV_OIS_AFTER_SALES_SERVICE
+#define MOT_CAM_OIS_PACKET_OPCODE_OIS_GYRO_OFFSET   22     /* keep same with HAL opcode MotCSLPacketOpcodesOisGyroOffset */
+#endif
 
 /**
  * @power_info: power setting info to control the power
