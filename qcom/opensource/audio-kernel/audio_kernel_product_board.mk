@@ -45,7 +45,9 @@ PRODUCT_PACKAGES += $(KERNEL_MODULES_OUT)/simple_amp_dlkm.ko
 PRODUCT_PACKAGES += $(KERNEL_MODULES_OUT)/hdmi_dlkm.ko
 PRODUCT_PACKAGES += $(KERNEL_MODULES_OUT)/wcd938x_dlkm.ko
 PRODUCT_PACKAGES += $(KERNEL_MODULES_OUT)/wcd938x_slave_dlkm.ko
-ifneq (,$(filter avr% eletre%, $(TARGET_PRODUCT)))
+# TARGET_PRODUCT is the lunch product, so LineageOS builds arrive as
+# lineage_avr / lineage_eletre rather than the bare Motorola name.
+ifneq (,$(filter avr% eletre% lineage_avr% lineage_eletre%, $(TARGET_PRODUCT)))
 PRODUCT_PACKAGES += $(KERNEL_MODULES_OUT)/aw882xx_dlkm.ko
 endif
 ifneq (,$(filter vantage% vantg% blanc% makalu%, $(TARGET_PRODUCT)))
