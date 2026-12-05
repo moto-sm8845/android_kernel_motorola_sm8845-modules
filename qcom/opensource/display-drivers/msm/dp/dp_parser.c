@@ -180,6 +180,14 @@ static int dp_parser_misc(struct dp_parser *parser)
 					NULL);
 	if (!parser->display_type)
 		parser->display_type = "unknown";
+	parser->dp_downgrade = of_property_read_bool(of_node,
+			"qcom,dp-downgrade");
+
+	parser->dp_1_4_disable = of_property_read_bool(of_node,
+			"qcom,dp-hbr3-disable");
+
+	DP_INFO("dp_parser_misc max_pclk_khz=%d, max_lclk_khz=%d dp_downgrade=%d dp_1_4_disable=%d\n",
+		parser->max_pclk_khz, parser->max_lclk_khz, parser->dp_downgrade, parser->dp_1_4_disable);
 
 
 	rc = of_property_read_u32(of_node,
@@ -921,6 +929,14 @@ end:
 	return;
 }
 
+static int dp_parser_typec_bridge(struct dp_parser *parser)
+{
+        struct device *dev = &parser->pdev->dev;
+        parser->typec_bridge = of_property_read_bool(dev->of_node,
+                        "altmode-typec-bridge");
+        return 0;
+}
+
 static int dp_parser_parse(struct dp_parser *parser)
 {
 	int rc = 0;
@@ -970,6 +986,8 @@ static int dp_parser_parse(struct dp_parser *parser)
 	rc = dp_parser_mst(parser);
 	if (rc)
 		goto err;
+	/* no need to check rc */
+	rc = dp_parser_typec_bridge(parser);
 
 	dp_parser_dsc(parser);
 	dp_parser_fec(parser);

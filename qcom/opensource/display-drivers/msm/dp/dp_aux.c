@@ -121,7 +121,7 @@ static void dp_aux_hex_dump(struct drm_dp_aux *drm_aux,
 			linebuf, sizeof(linebuf), false);
 
 		if (msg->size == 1 && msg->address == 0)
-			DP_DEBUG_V("%s%s\n", prefix, linebuf);
+			DP_INFO("%s%s\n", prefix, linebuf);
 		else
 			DP_AUX_DEBUG(dp_aux, "%s%s\n", prefix, linebuf);
 	}
@@ -563,8 +563,12 @@ static ssize_t dp_aux_transfer(struct drm_dp_aux *drm_aux,
 			aux->catalog->update_aux_cfg(aux->catalog,
 				aux->cfg, PHY_AUX_CFG1);
 		aux->catalog->reset(aux->catalog);
+		dp_aux_hex_dump(drm_aux, msg);
+		DP_WARN("%s need retry\n", __func__);
 		goto unlock_exit;
 	} else if (ret < 0) {
+		dp_aux_hex_dump(drm_aux, msg);
+		DP_WARN("%s ret < 0\n", __func__);
 		goto unlock_exit;
 	}
 
@@ -769,6 +773,54 @@ static void dp_aux_set_sim_mode(struct dp_aux *dp_aux,
 	mutex_unlock(&aux->mutex);
 }
 
+static int dp_aux_configure_gpio_switch(struct dp_aux *dp_aux,
+		bool enable, int orientation)
+{
+	struct dp_aux_private *aux;
+	int rc = 0;
+
+	if (!dp_aux) {
+		DP_AUX_ERR(dp_aux, "invalid input\n");
+		rc = -EINVAL;
+		goto end;
+	}
+
+	aux = container_of(dp_aux, struct dp_aux_private, dp_aux);
+
+	if (!aux->aux_switch_node) {
+		DP_AUX_ERR(dp_aux, "undefined fsa4480 handle\n");
+		rc = -EINVAL;
+		goto end;
+	}
+
+	DP_INFO("enable=%d, orientation=%d\n",
+			enable, orientation);
+
+	if (gpio_is_valid(dp_aux->dp_aux_switch_flip_gpio) ||
+		gpio_is_valid(dp_aux->dp_aux_switch_enable_gpio)) {
+		bool switch_enable = false;
+		bool switch_flip = false;
+		if (orientation == ORIENTATION_CC1 && enable) {
+			switch_enable = true;
+			switch_flip = false;
+		} else if (orientation == ORIENTATION_CC2 && enable) {
+			switch_enable = true;
+			switch_flip = true;
+		}
+		if (gpio_is_valid(dp_aux->dp_aux_switch_enable_gpio))
+			gpio_set_value(dp_aux->dp_aux_switch_enable_gpio,
+						switch_enable ? 0 : 1);
+
+		if (gpio_is_valid(dp_aux->dp_aux_switch_flip_gpio))
+			gpio_set_value(dp_aux->dp_aux_switch_flip_gpio,
+						switch_flip ? 1 : 0);
+		DP_INFO("dp_aux_switch: en=%d, cc=%d, sw_en=%d, sw_flip=%d\n",
+				enable, orientation, switch_enable, switch_flip);
+	}
+end:
+	return rc;
+}
+
 #if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
 static int dp_aux_configure_fsa_switch(struct dp_aux *dp_aux,
 		bool enable, int orientation)
@@ -809,10 +861,33 @@ static int dp_aux_configure_fsa_switch(struct dp_aux *dp_aux,
 	DP_AUX_DEBUG(dp_aux, "enable=%d, orientation=%d, event=%d\n",
 			enable, orientation, event);
 
-	rc = fsa4480_switch_event(aux->aux_switch_node, event);
+	if (gpio_is_valid(dp_aux->dp_aux_switch_flip_gpio) ||
+		gpio_is_valid(dp_aux->dp_aux_switch_enable_gpio)) {
+		bool switch_enable = false;
+		bool switch_flip = false;
+		if (orientation == ORIENTATION_CC1 && enable) {
+			switch_enable = true;
+			switch_flip = false;
+		} else if (orientation == ORIENTATION_CC2 && enable) {
+			switch_enable = true;
+			switch_flip = true;
+		}
+		if (gpio_is_valid(dp_aux->dp_aux_switch_enable_gpio))
+			gpio_set_value(dp_aux->dp_aux_switch_enable_gpio,
+						switch_enable ? 0 : 1);
 
-	if (rc)
-		DP_AUX_ERR(dp_aux, "failed to configure fsa4480 i2c device (%d)\n", rc);
+		if (gpio_is_valid(dp_aux->dp_aux_switch_flip_gpio))
+			gpio_set_value(dp_aux->dp_aux_switch_flip_gpio,
+						switch_flip ? 1 : 0);
+		DP_INFO("dp_aux_switch: en=%d, cc=%d, sw_en=%d, sw_flip=%d\n",
+				enable, orientation, switch_enable, switch_flip);
+	} else {
+		DP_INFO("%s: fsa4480 switch: en=%d, cc=%d, event=%d\n",
+				__func__, enable, orientation, event);
+		rc = fsa4480_switch_event(aux->aux_switch_node, event);
+		if (rc)
+			DP_ERR("failed to configure fsa4480 i2c device (%d)\n", rc);
+	}
 end:
 	return rc;
 }
@@ -936,6 +1011,8 @@ struct dp_aux *dp_aux_get(struct device *dev, struct dp_catalog_aux *catalog,
 			dp_aux->switch_unregister_notifier = wcd_usbss_unreg_notifier;
 		}
 #endif
+	} else {
+		dp_aux->switch_configure = dp_aux_configure_gpio_switch;
 	}
 
 	return dp_aux;

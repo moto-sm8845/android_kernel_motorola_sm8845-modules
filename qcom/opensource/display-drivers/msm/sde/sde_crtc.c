@@ -663,14 +663,16 @@ static void sde_crtc_calc_fps(struct sde_crtc *sde_crtc)
 			sde_crtc->fps_info.last_sampled_time_us);
 	sde_crtc->fps_info.frame_count++;
 
-	if (diff_us >= DEFAULT_FPS_PERIOD_1_SEC) {
+	if (diff_us >= sde_crtc->fps_info.fps_periodic_duration) {
 
 		 /* Multiplying with 10 to get fps in floating point */
 		fps = ((u64)sde_crtc->fps_info.frame_count)
 						* DEFAULT_FPS_PERIOD_1_SEC * 10;
 		do_div(fps, diff_us);
 		sde_crtc->fps_info.measured_fps = (unsigned int)fps;
-		SDE_DEBUG(" FPS for crtc%d is %d.%d\n",
+		if (sde_crtc->fps_info.fps_log_enable)
+		    SDE_INFO(" FPS for last (%llums, %d frames) of crtc%d is %d.%d\n",
+				diff_us/1000, sde_crtc->fps_info.frame_count,
 				sde_crtc->base.base.id, (unsigned int)fps/10,
 				(unsigned int)fps%10);
 		sde_crtc->fps_info.last_sampled_time_us = current_time_us;
@@ -804,6 +806,34 @@ static ssize_t fps_periodicity_ms_show(struct device *device,
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n",
 		(sde_crtc->fps_info.fps_periodic_duration)/MILI_TO_MICRO);
+}
+
+static ssize_t measured_fps_store(struct device *device,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct drm_crtc *crtc;
+	struct sde_crtc *sde_crtc;
+	int res;
+
+	/* Base of the input */
+	int cnt = 10;
+
+	if (!device || !buf) {
+		SDE_ERROR("invalid input param(s)\n");
+		return -EAGAIN;
+	}
+
+	crtc = dev_get_drvdata(device);
+	if (!crtc)
+		return -EINVAL;
+
+	sde_crtc = to_sde_crtc(crtc);
+
+	res = kstrtou32(buf, cnt, &sde_crtc->fps_info.fps_log_enable);
+	if (res < 0)
+		return res;
+
+	return count;
 }
 
 static ssize_t measured_fps_show(struct device *device,
@@ -940,20 +970,56 @@ static ssize_t retire_frame_event_show(struct device *device,
 
 	crtc = dev_get_drvdata(device);
 	sde_crtc = to_sde_crtc(crtc);
+
 	return scnprintf(buf, PAGE_SIZE, "RETIRE_FRAME_TIME=%llu\n",
 			ktime_to_ns(sde_crtc->retire_frame_event_time));
 }
 
+static ssize_t clk_bw_stats_show(struct device *device,
+	struct device_attribute *attr, char *buf)
+{
+	struct drm_crtc *crtc = NULL;
+	struct sde_crtc *sde_crtc = NULL;
+
+	if (!device || !buf) {
+		SDE_ERROR("invalid input param(s)\n");
+		return -EAGAIN;
+	}
+
+	crtc = dev_get_drvdata(device);
+	if (!crtc) {
+		SDE_ERROR("invalid crtc\n");
+		return -EAGAIN;
+	}
+	sde_crtc = to_sde_crtc(crtc);
+	if (!sde_crtc) {
+		SDE_ERROR("invalid sde_crtc\n");
+		return -EAGAIN;
+	}
+
+	struct sde_crtc_state *cstate =
+			crtc ? to_sde_crtc_state(crtc->state) : NULL;
+    if (cstate) {
+	    return scnprintf(buf, PAGE_SIZE, "crtc en=%d core_clk_rate=%llu bw=%llu ib=%llu\n",
+			crtc->enabled, cstate->new_perf.core_clk_rate,
+			cstate->new_perf.bw_ctl[SDE_POWER_HANDLE_DBUS_ID_MNOC],
+			cstate->new_perf.max_per_pipe_ib[SDE_POWER_HANDLE_DBUS_ID_MNOC]);
+    } else
+	    return scnprintf(buf, PAGE_SIZE, "Null CRTC\n");
+}
+
 static DEVICE_ATTR_RO(vsync_event);
-static DEVICE_ATTR_RO(measured_fps);
+static DEVICE_ATTR_RW(measured_fps);
 static DEVICE_ATTR_RW(fps_periodicity_ms);
 static DEVICE_ATTR_RO(retire_frame_event);
+static DEVICE_ATTR_RO(clk_bw_stats);
 
 static struct attribute *sde_crtc_dev_attrs[] = {
 	&dev_attr_vsync_event.attr,
 	&dev_attr_measured_fps.attr,
 	&dev_attr_fps_periodicity_ms.attr,
 	&dev_attr_retire_frame_event.attr,
+	&dev_attr_clk_bw_stats.attr,
 	NULL
 };
 

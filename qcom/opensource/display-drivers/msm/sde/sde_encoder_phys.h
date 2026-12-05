@@ -24,7 +24,7 @@
 #define SDE_ENCODER_NAME_MAX	16
 
 /* wait for at most 2 vsync for lowest refresh rate (24hz) */
-#define DEFAULT_KICKOFF_TIMEOUT_MS		84
+#define DEFAULT_KICKOFF_TIMEOUT_MS		1001
 
 /* if default timeout fails wait additional time in 1s increments */
 #define EXTENDED_KICKOFF_TIMEOUT_MS      1000
@@ -622,6 +622,8 @@ struct sde_encoder_phys_cmd {
 	struct sde_encoder_phys_cmd_te_timestamp
 			te_timestamp[MAX_TE_PROFILE_COUNT];
 	u32 qsync_threshold_lines;
+	ktime_t last_te_time;
+	int te_anomaly_count;
 };
 
 /**
