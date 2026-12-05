@@ -6698,133 +6698,6 @@ static ssize_t wcn_name_show(struct device *dev,
 	return scnprintf(buf, MAX_FIRMWARE_NAME_LEN, "%s\n", device_name);
 }
 
-static void mot_mhi_process_sfr(struct image_info *rddm_image,
-				 struct file_info *info, u8 **sfr)
-{
-	struct mhi_buf *mhi_buf = rddm_image->mhi_buf;
-	u8 *sfr_base_buf, *sfr_cur_ptr;
-	u8 *file_offset = info->file_offset;
-	u32 file_size = info->file_size;
-	u32 rem_seg_len = info->rem_seg_len;
-	u32 seg_idx = info->seg_idx;
-
-	sfr_base_buf = kzalloc(file_size + 1, GFP_KERNEL);
-	if (!sfr_base_buf)
-		return;
-	sfr_cur_ptr = sfr_base_buf;
-
-	while (file_size) {
-		/* file offset starting from seg base */
-		if (!rem_seg_len) {
-			file_offset = mhi_buf[seg_idx].buf;
-			if (file_size > mhi_buf[seg_idx].len)
-				rem_seg_len = mhi_buf[seg_idx].len;
-			else
-				rem_seg_len = file_size;
-		}
-
-		if (file_size <= rem_seg_len) {
-			memcpy(sfr_cur_ptr, file_offset, file_size);
-			break;
-		}
-
-		memcpy(sfr_cur_ptr, file_offset, rem_seg_len);
-		sfr_cur_ptr += rem_seg_len;
-		file_size -= rem_seg_len;
-		rem_seg_len = 0;
-		seg_idx++;
-		if (seg_idx == rddm_image->entries) {
-			cnss_pr_err("invalid size for SFR file\n");
-			goto err;
-		}
-	}
-	sfr_base_buf[info->file_size] = '\0';
-	file_size = (info->file_size < MAX_SFR_LEN - 1) ? info->file_size : MAX_SFR_LEN - 1;
-	memcpy(*sfr, sfr_base_buf, file_size);
-	(*sfr)[file_size] = '\0';
-	cnss_pr_info("sfr:%s", *sfr);
-
-err:
-	kfree(sfr_base_buf);
-}
-
-static int mot_mhi_find_next_file_offset(struct image_info *rddm_image,
-					  struct file_info *info,
-					  struct rddm_table_info *table_info)
-{
-	struct mhi_buf *mhi_buf = rddm_image->mhi_buf;
-
-	if (info->rem_seg_len >= table_info->size) {
-		info->file_offset += table_info->size;
-		info->rem_seg_len -= table_info->size;
-		return 0;
-	}
-
-	info->file_size = table_info->size - info->rem_seg_len;
-	info->rem_seg_len = 0;
-	/* iterate over segments until eof is reached */
-	while (info->file_size) {
-		info->seg_idx++;
-		if (info->seg_idx == rddm_image->entries) {
-			cnss_pr_err("invalid size for file %s\n",
-				    table_info->file_name);
-			return -EINVAL;
-		}
-		if (info->file_size > mhi_buf[info->seg_idx].len) {
-			info->file_size -= mhi_buf[info->seg_idx].len;
-		} else {
-			info->file_offset = mhi_buf[info->seg_idx].buf +
-				info->file_size;
-			info->rem_seg_len = mhi_buf[info->seg_idx].len -
-				info->file_size;
-			info->file_size = 0;
-		}
-	}
-
-	return 0;
-}
-
-static void mot_mhi_dump_sfr(struct cnss_pci_data *pci_priv, u8 **sfr)
-{
-	struct image_info *rddm_image = pci_priv->mhi_ctrl->rddm_image;
-	struct mhi_buf *mhi_buf = rddm_image->mhi_buf;
-	struct rddm_header *rddm_header =
-		(struct rddm_header *)mhi_buf->buf;
-	struct rddm_table_info *table_info;
-	struct file_info info;
-	u32 table_size, n;
-
-	memset(&info, 0, sizeof(info));
-
-	if (rddm_header->header_size > sizeof(*rddm_header) ||
-	    rddm_header->header_size < 8) {
-		cnss_pr_err("invalid reported header size %u\n",
-			    rddm_header->header_size);
-		return;
-	}
-
-	table_size = (rddm_header->header_size - 8) / sizeof(*table_info);
-	if (!table_size) {
-		cnss_pr_err("invalid rddm table size %u\n", table_size);
-		return;
-	}
-
-	info.file_offset = (u8 *)rddm_header + rddm_header->header_size;
-	info.rem_seg_len = mhi_buf[0].len - rddm_header->header_size;
-	for (n = 0; n < table_size; n++) {
-		table_info = &rddm_header->table_info[n];
-		if (!strcmp(table_info->file_name, "Q6-SFR.bin")) {
-			info.file_size = table_info->size;
-			mot_mhi_process_sfr(rddm_image, &info, sfr);
-			return;
-		}
-
-		if (mot_mhi_find_next_file_offset(rddm_image, &info,
-						   table_info))
-			return;
-	}
-}
-
 static ssize_t sfr_show(struct device *dev,
 				struct device_attribute *attr,
 				char *buf)
@@ -6834,10 +6707,11 @@ static ssize_t sfr_show(struct device *dev,
 	u32 buf_written = 0;
 	struct cnss_pci_data *pci_priv = NULL;
 	u8 *sfr_str = NULL;
+	int ret = 0;
 
 	if (!plat_priv)
 		return -ENODEV;
-	pci_priv = (struct cnss_pci_data*)plat_priv->bus_priv;
+	pci_priv = (struct cnss_pci_data *)plat_priv->bus_priv;
 
 	/* Check if PCI probe is done */
 	if (!test_bit(CNSS_PCI_PROBE_DONE, &plat_priv->driver_state)) {
@@ -6845,31 +6719,26 @@ static ssize_t sfr_show(struct device *dev,
 		return -EAGAIN;
 	}
 
-	/* SFR is parsed out of the RDDM image, which only exists once a crash
-	 * dump has been downloaded, so there is nothing to read otherwise.
-	 */
-	if (!pci_priv || !pci_priv->mhi_ctrl || !pci_priv->mhi_ctrl->rddm_image)
-		return scnprintf(buf, buf_size,
-				 "no crash dump, sfr not available\n");
-
 	sfr_str = kzalloc(MAX_SFR_LEN, GFP_KERNEL);
 	if (!sfr_str)
 		return -ENOMEM;
 
-	if (pci_priv) {
-		mot_mhi_dump_sfr(pci_priv, &sfr_str);
-	}
-	if (strlen(sfr_str) > 0){
-		cnss_pr_info("sfr:%s", sfr_str);
+	/* SFR is parsed out of the RDDM image, which only exists once a crash
+	 * dump has been downloaded, so there is nothing to read otherwise.
+	 */
+	ret = cnss_pci_dump_sfr(pci_priv, sfr_str, MAX_SFR_LEN);
+	if (ret == -ENODATA)
+		buf_written = scnprintf(buf, buf_size,
+					"no crash dump, sfr not available\n");
+	else if (!ret && sfr_str[0])
 		buf_written = scnprintf(buf, buf_size, "%s", sfr_str);
-	}
-	else {
-		buf_written = scnprintf(buf, buf_size, "sfr string empty, reason unknown");
-	}
+	else if (!ret)
+		buf_written = scnprintf(buf, buf_size,
+					"sfr string empty, reason unknown");
 
 	kfree(sfr_str);
 
-	return buf_written;
+	return buf_written ? buf_written : ret;
 }
 
 static DEVICE_ATTR_WO(fs_ready);
