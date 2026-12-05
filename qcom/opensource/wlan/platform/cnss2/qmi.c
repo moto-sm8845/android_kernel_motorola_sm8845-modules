@@ -1103,7 +1103,7 @@ static int cnss_get_bdf_file_name(struct cnss_plat_data *plat_priv,
 		if (plat_priv->bdfname_dt[0] != 0) {
 			snprintf(filename_tmp, filename_len, "%s",
 				 plat_priv->bdfname_dt);
-			cnss_pr_dbg("filename_tmp:%s len:%d\n",
+			cnss_pr_dbg("filename_tmp:%s len:%u\n",
 				    filename_tmp, filename_len);
 		// Support loading different bdwlan.elf
 		} else if (selectFileNameByProduct(plat_priv, filename_tmp) > 0) {

@@ -1233,16 +1233,21 @@ static int cnss_mhi_find_next_file_offset(struct image_info *rddm_image,
 	return 0;
 }
 
-static void cnss_mhi_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr,
-			      size_t sfr_len)
+int cnss_pci_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr, size_t sfr_len)
 {
-	struct image_info *rddm_image = pci_priv->mhi_ctrl->rddm_image;
-	struct mhi_buf *mhi_buf = rddm_image->mhi_buf;
-	struct rddm_header *rddm_header =
-		(struct rddm_header *)mhi_buf->buf;
+	struct image_info *rddm_image;
+	struct mhi_buf *mhi_buf;
+	struct rddm_header *rddm_header;
 	struct rddm_table_info *table_info;
 	struct file_info info;
 	u32 table_size, n;
+
+	if (!pci_priv || !pci_priv->mhi_ctrl || !pci_priv->mhi_ctrl->rddm_image)
+		return -ENODATA;
+
+	rddm_image = pci_priv->mhi_ctrl->rddm_image;
+	mhi_buf = rddm_image->mhi_buf;
+	rddm_header = (struct rddm_header *)mhi_buf->buf;
 
 	memset(&info, 0, sizeof(info));
 
@@ -1250,13 +1255,13 @@ static void cnss_mhi_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr,
 	    rddm_header->header_size < 8) {
 		cnss_pr_err("invalid reported header size %u\n",
 			    rddm_header->header_size);
-		return;
+		return 0;
 	}
 
 	table_size = (rddm_header->header_size - 8) / sizeof(*table_info);
 	if (!table_size) {
 		cnss_pr_err("invalid rddm table size %u\n", table_size);
-		return;
+		return 0;
 	}
 
 	info.file_offset = (u8 *)rddm_header + rddm_header->header_size;
@@ -1266,21 +1271,13 @@ static void cnss_mhi_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr,
 		if (!strcmp(table_info->file_name, "Q6-SFR.bin")) {
 			info.file_size = table_info->size;
 			cnss_mhi_process_sfr(rddm_image, &info, sfr, sfr_len);
-			return;
+			break;
 		}
 
 		if (cnss_mhi_find_next_file_offset(rddm_image, &info,
 						   table_info))
-			return;
+			break;
 	}
-}
-
-int cnss_pci_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr, size_t sfr_len)
-{
-	if (!pci_priv || !pci_priv->mhi_ctrl || !pci_priv->mhi_ctrl->rddm_image)
-		return -ENODATA;
-
-	cnss_mhi_dump_sfr(pci_priv, sfr, sfr_len);
 
 	return 0;
 }
@@ -8044,7 +8041,7 @@ int cnss_pci_collect_dump_info(struct cnss_pci_data *pci_priv, bool in_panic)
 
 	if (plat_priv->qdss_mem_seg_len)
 		cnss_pci_dump_qdss_reg(pci_priv);
-	cnss_mhi_dump_sfr(pci_priv, NULL, 0);
+	cnss_pci_dump_sfr(pci_priv, NULL, 0);
 
 	if (!dump_seg) {
 		cnss_pr_warn("FW image dump collection not setup");

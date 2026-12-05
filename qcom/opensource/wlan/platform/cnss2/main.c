@@ -26,8 +26,6 @@
 #if IS_ENABLED(CONFIG_QCOM_MINIDUMP)
 #include <soc/qcom/minidump.h>
 #endif
-#include <linux/pci.h>
-#include <linux/mhi.h>
 #include <linux/regulator/consumer.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/component.h>
@@ -6738,7 +6736,7 @@ static ssize_t sfr_show(struct device *dev,
 
 	kfree(sfr_str);
 
-	return buf_written ? buf_written : ret;
+	return buf_written;
 }
 
 static DEVICE_ATTR_WO(fs_ready);
