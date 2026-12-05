@@ -255,10 +255,11 @@ static void dp_altmode_register(void *priv)
 	cd.priv = altmode;
 
 	altmode->amclient = altmode_register_client(altmode->dev, &cd);
-	if (IS_ERR_OR_NULL(altmode->amclient))
+	if (IS_ERR_OR_NULL(altmode->amclient)) {
 		DP_ERR("failed to register as client: %ld\n",
 				PTR_ERR(altmode->amclient));
-	else
+		altmode->amclient = NULL;
+	} else
 		DP_DEBUG("success\n");
 }
 
@@ -329,7 +330,11 @@ struct dp_hpd *dp_altmode_get(struct device *dev, struct dp_hpd_cb *cb, bool typ
 
 	if (typec_bridge) {
 		altmode->typec_bridge = true;
-		dp_altmode_typec_bridge_register(altmode, dp_altmode_notify);
+		rc = dp_altmode_typec_bridge_register(altmode, dp_altmode_notify);
+		if (rc < 0) {
+			DP_ERR("typec bridge registration failed: %d\n", rc);
+			goto error;
+		}
 	} else {
 		rc = altmode_register_notifier(dev, dp_altmode_register, altmode);
 		if (rc < 0) {
@@ -358,8 +363,11 @@ void dp_altmode_put(struct dp_hpd *dp_hpd)
 	altmode = container_of(dp_altmode, struct dp_altmode_private,
 			dp_altmode);
 
-	altmode_deregister_client(altmode->amclient);
-	altmode_deregister_notifier(altmode->dev, altmode);
+	if (!IS_ERR_OR_NULL(altmode->amclient))
+		altmode_deregister_client(altmode->amclient);
+
+	if (!altmode->typec_bridge)
+		altmode_deregister_notifier(altmode->dev, altmode);
 
 	kfree(altmode);
 }
