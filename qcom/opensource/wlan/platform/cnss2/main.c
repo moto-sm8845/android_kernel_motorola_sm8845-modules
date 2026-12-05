@@ -6839,6 +6839,19 @@ static ssize_t sfr_show(struct device *dev,
 		return -ENODEV;
 	pci_priv = (struct cnss_pci_data*)plat_priv->bus_priv;
 
+	/* Check if PCI probe is done */
+	if (!test_bit(CNSS_PCI_PROBE_DONE, &plat_priv->driver_state)) {
+		cnss_pr_dbg("PCI probe not complete, no SFR available\n");
+		return -EAGAIN;
+	}
+
+	/* SFR is parsed out of the RDDM image, which only exists once a crash
+	 * dump has been downloaded, so there is nothing to read otherwise.
+	 */
+	if (!pci_priv || !pci_priv->mhi_ctrl || !pci_priv->mhi_ctrl->rddm_image)
+		return scnprintf(buf, buf_size,
+				 "no crash dump, sfr not available\n");
+
 	sfr_str = kzalloc(MAX_SFR_LEN, GFP_KERNEL);
 	if (!sfr_str)
 		return -ENOMEM;
