@@ -43,7 +43,7 @@ TRACE_EVENT(touch_coord,
 #endif /* _TRACE_TOUCH_H */
 /* This part must be outside protection */
 #undef TRACE_INCLUDE_PATH
-#define TRACE_INCLUDE_PATH ../../../motorola/kernel/modules/drivers/input/touchscreen/goodix_thp
+#define TRACE_INCLUDE_PATH ../../../vendor/motorola/sm8845-modules/motorola/drivers/input/touchscreen/goodix_thp
 #undef TRACE_INCLUDE_FILE
 #define TRACE_INCLUDE_FILE trace_touch
 #include <trace/define_trace.h>

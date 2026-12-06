@@ -36,7 +36,7 @@ TRACE_EVENT(mmap_fault_throttle_bypass,
 #endif /* _TRACE_MMAP_FAULT_H */
 
 #undef TRACE_INCLUDE_PATH
-#define TRACE_INCLUDE_PATH ../../../motorola/kernel/modules/drivers/moto_mmap_fault
+#define TRACE_INCLUDE_PATH ../../../vendor/motorola/sm8845-modules/motorola/drivers/moto_mmap_fault
 #undef TRACE_INCLUDE_FILE
 #define TRACE_INCLUDE_FILE mmap_fault_trace
 

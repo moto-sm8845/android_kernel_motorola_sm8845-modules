@@ -1,4 +1,4 @@
-load("//soc-repo:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
+load("//vendor/motorola/sm8845:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
 
 exports_files(["Kconfig"])
 
@@ -36,7 +36,7 @@ moto_ddk_module(
         "CONFIG_GTP_FOD",
     ],
     deps_ext = [
-        "//motorola/kernel/modules/drivers/input/touchscreen/touchscreen_mmi:touchscreen_mmi",
-        "//motorola/kernel/modules/drivers/mmi_info:mmi_info",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/input/touchscreen/touchscreen_mmi:touchscreen_mmi",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/mmi_info:mmi_info",
     ],
 )

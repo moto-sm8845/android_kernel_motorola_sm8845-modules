@@ -1,15 +1,15 @@
-load("//soc-repo:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
-load("//soc-repo:moto_product.bzl", "build_target", "build_variant")
+load("//vendor/motorola/sm8845:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
+load("//vendor/motorola/sm8845:moto_product.bzl", "build_target", "build_variant")
 
 def define_modules():
     cflags = []
     deps_list = [
-        "//soc-repo:mm/zsmalloc",
+        "//vendor/motorola/sm8845:mm/zsmalloc",
     ]
 
     if build_target == "canoe":
         deps_list += [
-            "//soc-repo:drivers/soc/qcom/qpace/qpace_drv",
+            "//vendor/motorola/sm8845:drivers/soc/qcom/qpace/qpace_drv",
         ]
 
     src_hybrid = ([
@@ -28,7 +28,7 @@ def define_modules():
         conditional_srcs = {
             "CONFIG_QTI_PAGE_COMPRESSION_ENGINE": {
                 True: [
-                    "//soc-repo:drivers/soc/qcom/qpace/qpace.h",
+                    "//vendor/motorola/sm8845:drivers/soc/qcom/qpace/qpace.h",
                 ],
             },
             "CONFIG_MOTO_SWAP_KERNEL_FLAG": {

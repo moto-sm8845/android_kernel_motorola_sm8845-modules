@@ -1,5 +1,5 @@
-load("//soc-repo:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
-load("//soc-repo:moto_product.bzl", "build_target", "build_variant")
+load("//vendor/motorola/sm8845:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
+load("//vendor/motorola/sm8845:moto_product.bzl", "build_target", "build_variant")
 
 def define_modules():
     cflags = [
@@ -7,7 +7,7 @@ def define_modules():
     	"-DCONFIG_ZRAM_EXT",
     	]
     deps_list = [
-        "//soc-repo:mm/zsmalloc",
+        "//vendor/motorola/sm8845:mm/zsmalloc",
     ]
 
     if build_target == "canoe":

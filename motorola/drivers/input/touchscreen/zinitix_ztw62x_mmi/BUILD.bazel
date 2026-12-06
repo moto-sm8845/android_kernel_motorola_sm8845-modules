@@ -1,4 +1,4 @@
-load("//soc-repo:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
+load("//vendor/motorola/sm8845:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
 
 moto_ddk_module (
     name = "zinitix_ztw62x_mmi",
@@ -14,7 +14,7 @@ moto_ddk_module (
        "CONFIG_DRM_PANEL_EVENT_NOTIFICATIONS",
     ],
     deps_ext = [
-        "//motorola/kernel/modules/drivers/input/touchscreen/touchscreen_mmi:touchscreen_mmi",
-	"//motorola/kernel/modules/drivers/mmi_info:mmi_info",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/input/touchscreen/touchscreen_mmi:touchscreen_mmi",
+	"//vendor/motorola/sm8845-modules/motorola/drivers/mmi_info:mmi_info",
     ],
 )

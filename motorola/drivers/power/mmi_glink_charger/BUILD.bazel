@@ -1,4 +1,4 @@
-load("//soc-repo:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
+load("//vendor/motorola/sm8845:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
 
 exports_files(["Kconfig"])
 
@@ -27,11 +27,11 @@ moto_ddk_module(
         "device_glink/wireless_charge_glink.h",
     ]),
     deps_ext = [
-        "//motorola/kernel/modules/drivers/power/bm_adsp_ulog:bm_adsp_ulog",
-        "//motorola/kernel/modules/drivers/mmi_info:mmi_info",
-        "//motorola/kernel/modules/drivers/power/qti_glink_charger_v2:qti_glink_charger_v2",
-        "//motorola/kernel/modules/drivers/misc/hall:hall_phone_case",
-        "//motorola/kernel/modules/drivers/moto_reboot_reason:moto_reboot_reason",
-        "//soc-repo:kernel/trace/qcom_ipc_logging",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/power/bm_adsp_ulog:bm_adsp_ulog",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/mmi_info:mmi_info",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/power/qti_glink_charger_v2:qti_glink_charger_v2",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/misc/hall:hall_phone_case",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/moto_reboot_reason:moto_reboot_reason",
+        "//vendor/motorola/sm8845:kernel/trace/qcom_ipc_logging",
     ],
 )
