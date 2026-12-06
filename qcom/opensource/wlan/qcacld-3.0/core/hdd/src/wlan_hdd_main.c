@@ -34,6 +34,8 @@
 #include <linux/etherdevice.h>
 #include <linux/firmware.h>
 #include <linux/kernel.h>
+#include <linux/of.h>
+#include <linux/string.h>
 #include <wlan_hdd_tx_rx.h>
 #include <wni_api.h>
 #include <wlan_hdd_cfg.h>
@@ -351,6 +353,18 @@ EXPORT_SYMBOL(country_code);
 static int enable_11d = -1;
 static int enable_dfs_chan_scan = -1;
 static bool is_mode_change_psoc_idle_shutdown;
+
+#define BUF_LEN_SAR 10
+static char  sar_sta_buffer[BUF_LEN_SAR];
+static struct kparam_string sar_sta = {
+	.string = sar_sta_buffer,
+	.maxlen = BUF_LEN_SAR,
+};
+static char  sar_mhs_buffer[BUF_LEN_SAR];
+static struct kparam_string sar_mhs = {
+	.string = sar_mhs_buffer,
+	.maxlen = BUF_LEN_SAR,
+};
 
 #define WLAN_NLINK_CESIUM 30
 
@@ -16225,11 +16239,78 @@ static inline QDF_STATUS hdd_cfg_parse_connection_roaming_cfg(void)
 }
 #endif
 
+/*Begin Add moto PRC special ini overlay*/
+#define MOTO_DEVICE_INFO_LENGTH				32
+#define MOTO_BUILD_COUNTRY_PRC				"cn"
+#define MOTO_BUILD_PROD_NAME_PARAM		"mmi,build_product_name"
+
+/*
+ * Product name include device name and build variable, for example:
+ * vantage_cn -- device:vantage, build_variable:cn
+ * vantage_g -- device:vantage, build_variable:g
+ */
+struct moto_product_info {
+	char device[MOTO_DEVICE_INFO_LENGTH];
+	char variable[MOTO_DEVICE_INFO_LENGTH];
+};
+
+static QDF_STATUS
+wlan_get_moto_product_info(struct moto_product_info *product_info)
+{
+	int ret = 0;
+	const char *p_boot_param = NULL;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	char *ptr = NULL;
+	struct device_node *chosen_node = of_find_node_by_path("/chosen");
+
+	if (chosen_node == NULL)
+		return QDF_STATUS_E_FAILURE;
+
+	ret = of_property_read_string(chosen_node, MOTO_BUILD_PROD_NAME_PARAM,
+				      &p_boot_param);
+	if (ret) {
+		hdd_err("read %s fail!", MOTO_BUILD_PROD_NAME_PARAM);
+		status = QDF_STATUS_E_NOENT;
+		goto err;
+	}
+
+	ptr = strchr(p_boot_param, '_');
+	if (!ptr) {
+		status = QDF_STATUS_E_NULL_VALUE;
+		goto err;
+	}
+	qdf_mem_copy(product_info->device, p_boot_param, (ptr - p_boot_param));
+	qdf_mem_set(product_info->device + (ptr - p_boot_param), 0, 1);
+	qdf_mem_copy(product_info->variable, ptr + 1, strlen(ptr + 1) + 1);
+	hdd_debug("device:%s, variable:%s", product_info->device,
+		  product_info->variable);
+
+err:
+	of_node_put(chosen_node);
+
+	return status;
+}
+
+static QDF_STATUS hdd_cfg_parse_moto_overlay_cfg(const char *path)
+{
+	QDF_STATUS status = QDF_STATUS_E_INVAL;
+	bool is_valid;
+
+	is_valid = cfg_valid_ini_check(path);
+
+	if (is_valid)
+		status = cfg_parse(path);
+
+	return status;
+}
+/*End Add moto customized ini */
+
 struct hdd_context *hdd_context_create(struct device *dev)
 {
 	QDF_STATUS status;
 	int ret = 0;
 	struct hdd_context *hdd_ctx;
+	struct moto_product_info product_info;
 
 	hdd_enter();
 
@@ -16267,6 +16348,23 @@ struct hdd_context *hdd_context_create(struct device *dev)
 		ret = qdf_status_to_os_return(status);
 		goto err_free_config;
 	}
+
+	/*start, Add moto overlay ini overlay*/
+	status = hdd_cfg_parse_moto_overlay_cfg(WLAN_INI_OVERLAY);
+	if (QDF_IS_STATUS_ERROR(status))
+		hdd_err("Failed to parse cfg %s; status:%d\n",
+			WLAN_INI_OVERLAY, status);
+
+	if (QDF_IS_STATUS_ERROR(wlan_get_moto_product_info(&product_info))) {
+		hdd_err("product info does not present");
+	} else if (!strcasecmp(product_info.variable, MOTO_BUILD_COUNTRY_PRC)) {
+		hdd_info("%s:%s", __func__, WLAN_PRC_INI_OVERLAY);
+		status = hdd_cfg_parse_moto_overlay_cfg(WLAN_PRC_INI_OVERLAY);
+		if (QDF_IS_STATUS_ERROR(status))
+			hdd_err("Failed to parse cfg %s, skip!",
+				WLAN_PRC_INI_OVERLAY);
+	}
+	/*End, moto ini overlay*/
 
 	status = hdd_cfg_parse_connection_roaming_cfg();
 
@@ -17497,9 +17595,21 @@ static int hdd_initialize_mac_address(struct hdd_context *hdd_ctx)
 
 	status = hdd_update_mac_config(hdd_ctx);
 	if (QDF_IS_STATUS_SUCCESS(status)) {
+#ifdef MOTO_UTAGS_MAC
+		hdd_info("using MAC address from UTAG");
+#else
 		hdd_info("using MAC address from wlan_mac.bin");
+#endif
 		return 0;
 	}
+
+#ifdef MOTO_UTAGS_MAC
+	hdd_warn("Can't update mac config via wlan_mac.bin, using MAC from serial number");
+
+	status = hdd_update_mac_serial(hdd_ctx);
+	if (QDF_IS_STATUS_SUCCESS(status))
+		return 0;
+#endif
 
 	hdd_info("using default MAC address");
 
@@ -22126,6 +22236,12 @@ exit:
 	return errno;
 }
 
+static int sar_changed_handler(const char *kmessage,
+			       const struct kernel_param *kp)
+{
+	return param_set_copystring(kmessage, kp);
+}
+
 static int hdd_set_con_mode(enum QDF_GLOBAL_MODE mode)
 {
 	con_mode = mode;
@@ -24258,6 +24374,11 @@ static const struct kernel_param_ops pcie_gen_speed_ops = {
 	.get = param_get_int,
 };
 
+static const struct kernel_param_ops sar_ops = {
+	.set = sar_changed_handler,
+	.get = param_get_string,
+};
+
 module_param_cb(con_mode, &con_mode_ops, &con_mode,
 		S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
 
@@ -24273,6 +24394,12 @@ module_param_cb(con_mode_epping, &con_mode_epping_ops,
 #endif
 
 module_param_cb(fwpath, &fwpath_ops, &fwpath,
+		S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+
+module_param_cb(sar_sta, &sar_ops, &sar_sta,
+		S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+
+module_param_cb(sar_mhs, &sar_ops, &sar_mhs,
 		S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
 
 module_param(enable_dfs_chan_scan, int, S_IRUSR | S_IRGRP | S_IROTH);
