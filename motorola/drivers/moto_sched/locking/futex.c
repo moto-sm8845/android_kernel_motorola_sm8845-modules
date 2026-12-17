@@ -97,7 +97,7 @@ static bool boost_holder(struct task_struct *holder, struct task_struct *waiter)
 	 * 1. modify ux thread's pnode-prio in android_vh_alter_futex_plist_add() hook.
 	 * 2. set inherit ux thread with futex type in android_vh_futex_sleep_start() hook.
 	 */
-	if (unlikely(!locking_opt_enable(LK_FUTEX_ENABLE)))
+	if (unlikely(!locking_opt_enable()))
 		return false;
 
 	/*
@@ -284,7 +284,6 @@ static void android_vh_futex_wait_end_handler(void *unused, unsigned int flags,
 void android_vh_alter_futex_plist_add_handler(void *unused, struct plist_node *node,
 		    struct plist_head *head, bool *already_on_hb)
 {
-	struct sched_entity *se;
 	struct rq *rq;
 	struct rq_flags rf;
 	struct futex_q *this, *next, *cur;
@@ -293,7 +292,7 @@ void android_vh_alter_futex_plist_add_handler(void *unused, struct plist_node *n
 	int prio;
 	struct moto_task_struct *mts;
 
-	if (unlikely(!locking_opt_enable(LK_FUTEX_ENABLE) || *already_on_hb))
+	if (unlikely(!locking_opt_enable() || *already_on_hb))
 		return;
 
 	if (!current_is_important_ux())
@@ -325,8 +324,7 @@ void android_vh_alter_futex_plist_add_handler(void *unused, struct plist_node *n
 		goto re_init;
 
 	rq = task_rq_lock(first_normal_waiter, &rf);
-	se = &first_normal_waiter->se;
-	sleep_start = schedstat_val(se->statistics.sleep_start);
+	sleep_start = schedstat_val(first_normal_waiter->stats.sleep_start);
 
 	if (sleep_start) {
 		u64 delta = rq_clock(rq) - sleep_start;

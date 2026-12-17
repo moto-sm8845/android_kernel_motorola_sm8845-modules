@@ -2,4 +2,10 @@ load(":moto_sched.bzl", "define_modules")
 
 exports_files(["Kconfig"])
 
+# moto_mmap_fault uses these headers directly as sources.
+exports_files(
+    glob(["*.h"]),
+    visibility = ["//visibility:public"],
+)
+
 define_modules()

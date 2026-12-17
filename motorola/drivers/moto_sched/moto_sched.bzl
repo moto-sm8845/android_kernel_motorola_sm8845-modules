@@ -1,6 +1,6 @@
 # Load the custom rule definition, similar to the provided sample.
-load("//soc-repo:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
-load("//soc-repo:moto_product.bzl", "build_target", "build_variant")
+load("//vendor/motorola/sm8845:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
+load("//vendor/motorola/sm8845:moto_product.bzl", "build_target", "build_variant")
 
 # Define the kernel module target.
 # The 'name' is inferred from your source files (e.g., msched_main.c).
@@ -57,6 +57,6 @@ def define_modules():
         # The paths should point to other Bazel targets.
         # For example: "//path/to/dependency:target_name"
         deps_ext = [
-            "//soc-repo:kernel/sched/walt/sched-walt",
+            "//vendor/motorola/sm8845:kernel/sched/walt/sched-walt",
         ],
     )

@@ -283,7 +283,7 @@ static ssize_t proc_ux_task_write(struct file *file, const char __user *buf,
 	// 2nd param must be pid.
 	err = kstrtoint(strstrip(opt_str[OPT_STR_PID]), 10, &pid);
 	if (err || pid <= 0 || pid > PID_MAX_DEFAULT)
-		return err;
+		return err ? err : -EINVAL;
 
 	// read pid state
 	if (!strncmp(opt_str[OPT_STR_TYPE], "r", 1) && cnt == (OPT_STR_MAX - 1)) {
@@ -293,7 +293,7 @@ static ssize_t proc_ux_task_write(struct file *file, const char __user *buf,
 	} else if (!strncmp(opt_str[OPT_STR_TYPE], "w", 1) && cnt == OPT_STR_MAX) {
 		err = kstrtoint(strstrip(opt_str[OPT_STR_VAL]), 10, &ux_type);
 		if (err || ux_type <= 0)
-			return err;
+			return err ? err : -EINVAL;
 
 		task_ux_type_set(pid, ux_type);
 
@@ -301,7 +301,7 @@ static ssize_t proc_ux_task_write(struct file *file, const char __user *buf,
 	} else if (!strncmp(opt_str[OPT_STR_TYPE], "c", 1) && cnt == OPT_STR_MAX) {
 		err = kstrtoint(strstrip(opt_str[OPT_STR_VAL]), 10, &ux_type);
 		if (err || ux_type < 0)
-			return err;
+			return err ? err : -EINVAL;
 
 		task_ux_type_clear(pid, ux_type);
 	} else {
@@ -319,9 +319,11 @@ static ssize_t proc_ux_task_read(struct file *file, char __user *buf,
 	struct task_struct *task = NULL;
 	int ux_type = 0;
 
+	rcu_read_lock();
 	task = find_task_by_vpid(global_task_pid_to_read);
 	if (task)
 		get_task_struct(task);
+	rcu_read_unlock();
 
 	if (task) {
 		ux_type = task_get_ux_type(task);

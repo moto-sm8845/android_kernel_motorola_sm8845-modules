@@ -87,6 +87,7 @@ do {										\
 #define UX_TYPE_IO_PRIO_1			(1 << 22)
 #define UX_TYPE_IO_PRIO_2			(1 << 23)
 #define UX_TYPE_MDPF				(1 << 24)
+#define UX_TYPE_INHERIT_FUTEX		(1 << 25)
 
 /* define for UX scene type, keep same as the define in java file */
 #define UX_SCENE_LAUNCH				(1 << 0)
@@ -123,6 +124,12 @@ enum {
 	CGROUP_NRS,
 };
 
+/* futex owner boost bookkeeping */
+struct lock_inherit_info {
+	struct task_struct *holder;
+	bool ux_contrib;
+} __packed;
+
 /* Moto task struct */
 struct moto_task_struct {
 #if IS_ENABLED(CONFIG_MOTO_LOCKING_2)
@@ -140,6 +147,8 @@ struct moto_task_struct {
 
 	u64				inherit_start;
 	u64				boost_kernel_start;
+
+	struct lock_inherit_info	lkinfo;
 
 	u16				uclamp[UCLAMP_CNT];
 	u16				uclamp_pi[UCLAMP_CNT];

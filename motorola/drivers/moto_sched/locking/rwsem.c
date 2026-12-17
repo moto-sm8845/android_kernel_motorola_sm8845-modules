@@ -42,6 +42,9 @@
  */
 #define RWSEM_FLAG_WAITERS	(1UL << 1)
 #define RWSEM_FLAG_HANDOFF	(1UL << 2)
+#define RWSEM_FLAG_READFAIL	(1UL << (BITS_PER_LONG - 1))
+#define RWSEM_READER_SHIFT	8
+#define RWSEM_READER_BIAS	(1UL << RWSEM_READER_SHIFT)
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
 enum rwsem_waiter_type {
@@ -469,15 +472,16 @@ static void android_vh_rwsem_wake_handler(void *unused, struct rw_semaphore *sem
 		return;
 	}
 
+	rcu_read_lock();
 	owner_ts = rwsem_owner(sem);
 	if (!owner_ts) {
+		rcu_read_unlock();
 		cond_trace_printk(unlikely(is_debuggable(DEBUG_BASE)),
 			"rwsem can't find owner=%lx count=%lx\n", atomic_long_read(&sem->owner),
 			atomic_long_read(&sem->count));
 		return;
 	}
 
-	get_task_struct(owner_ts);
 	boost = lock_inherit_ux_type(owner_ts, current, "rwsem_wake");
 
 	if (boost && (atomic_long_read(&sem->owner) != owner || is_rwsem_reader_owned(sem))) {
@@ -486,7 +490,7 @@ static void android_vh_rwsem_wake_handler(void *unused, struct rw_semaphore *sem
 			atomic_long_read(&sem->owner), owner);
 		lock_clear_inherited_ux_type(owner_ts, "rwsem_wake_finish");
 	}
-	put_task_struct(owner_ts);
+	rcu_read_unlock();
 }
 
 static void android_vh_rwsem_wake_finish_handler(void *unused, struct rw_semaphore *sem)
@@ -538,8 +542,6 @@ static inline bool is_rwsem_steal_allowed(struct task_struct *task, int mvp_prio
 
 static void android_vh_rwsem_read_trylock_failed_handler(void *unused, struct rw_semaphore *sem, long *cntp, int *ret)
 {
-	bool is_read_locked;
-	bool handoff;
 	long count;
 	int mvp_prio;
 
@@ -554,18 +556,31 @@ static void android_vh_rwsem_read_trylock_failed_handler(void *unused, struct rw
 	if (!is_rwsem_steal_allowed(current, mvp_prio))
 		return;
 
-	count = atomic_long_read(&sem->count);
-	handoff = (count & RWSEM_FLAG_HANDOFF) != 0;
-	is_read_locked = (count >> 8) > 0;
-
-	if (!handoff && is_read_locked) {
+	if (cntp != NULL) {
+		count = *cntp;
+		if (count & (RWSEM_WRITER_LOCKED | RWSEM_FLAG_HANDOFF |
+				RWSEM_FLAG_READFAIL))
+			return;
+		if ((count >> RWSEM_READER_SHIFT) <= 1)
+			return;
 		*ret = 1;
-
-		/* Manually increment reader count if caller doesn't provide cntp */
-		if (cntp == NULL)
-			atomic_long_add((1UL << 8), &sem->count);
-
 		trace_rwsem_read_trylock_steal(current, sem, mvp_prio);
+		return;
+	}
+
+	for (;;) {
+		count = atomic_long_read(&sem->count);
+		if (count & (RWSEM_WRITER_LOCKED | RWSEM_FLAG_HANDOFF |
+				RWSEM_FLAG_READFAIL))
+			return;
+		if ((count >> RWSEM_READER_SHIFT) <= 0)
+			return;
+		if (atomic_long_try_cmpxchg_acquire(&sem->count, &count,
+				count + RWSEM_READER_BIAS)) {
+			*ret = 1;
+			trace_rwsem_read_trylock_steal(current, sem, mvp_prio);
+			return;
+		}
 	}
 }
 #endif
