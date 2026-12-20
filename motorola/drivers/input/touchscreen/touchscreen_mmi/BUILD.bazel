@@ -1,4 +1,4 @@
-load("//soc-repo:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
+load("//vendor/motorola/sm8845:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
 
 moto_ddk_module(
     name = "touchscreen_mmi",
@@ -13,11 +13,16 @@ moto_ddk_module(
         "CONFIG_TOUCHCLASS_MMI_IRQ_ON_ONCE",
         "CONFIG_TOUCHSCREEN_DEVICE_VIRTUAL_PATH",
         "CONFIG_BOARD_USES_DOUBLE_TAP_CTRL",
-    ],
+    ] + select({
+        "//vendor/motorola/sm8845:avr_touchscreen_enabled": [
+            "CONFIG_TOUCHCLASS_MMI_FORCE_ENABLE_GESTURES",
+        ],
+        "//conditions:default": [],
+    }),
     deps_ext = [
-        "//soc-repo:drivers/soc/qcom/panel_event_notifier",
-        "//vendor/qcom/opensource/display-drivers:msm_drm",
-        "//motorola/kernel/modules/drivers/mmi_relay:mmi_relay",
-        "//motorola/kernel/modules/drivers/sensors:sensors_class",
+        "//vendor/motorola/sm8845:drivers/soc/qcom/panel_event_notifier",
+        "//vendor/motorola/sm8845-modules/qcom/opensource/display-drivers:msm_drm",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/mmi_relay:mmi_relay",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/sensors:sensors_class",
     ],
 )

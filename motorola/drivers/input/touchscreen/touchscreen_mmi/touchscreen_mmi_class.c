@@ -351,7 +351,7 @@ defined(CONFIG_TOUCHCLASS_MMI_FORCE_ENABLE_GESTURES)
 
 	mutex_lock(&touch_cdev->extif_mutex);
 	err = sscanf(buf, "%d", &value);
-	if (err < 0) {
+	if (err != 1) {
 		dev_err(dev, "forcereflash: Failed to convert value\n");
 		mutex_unlock(&touch_cdev->extif_mutex);
 		return -EINVAL;

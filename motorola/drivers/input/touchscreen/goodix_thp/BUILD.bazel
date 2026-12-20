@@ -1,4 +1,4 @@
-load("//soc-repo:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
+load("//vendor/motorola/sm8845:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
 
 exports_files(["Kconfig"])
 
@@ -20,9 +20,15 @@ moto_ddk_module(
         "CONFIG_ENABLE_GTP_PALM_CANCEL",
         "CONFIG_ENABLE_GTP_PALM_CANCEL_BY_ID",
         "CONFIG_TOUCHIRQ_UPDATE_QOS",
-    ],
+    ] + select({
+        "//vendor/motorola/sm8845:avr_touchscreen_enabled": [
+            "CONFIG_TOUCHCLASS_MMI_FORCE_ENABLE_GESTURES",
+            "CONFIG_HIGH_REPORT_RATE_FOLLOWS_SWIPE_RESPONSIVENESS",
+        ],
+        "//conditions:default": [],
+    }),
     deps_ext = [
-        "//motorola/kernel/modules/drivers/input/touchscreen/touchscreen_mmi:touchscreen_mmi",
-        "//motorola/kernel/modules/drivers/mmi_info:mmi_info",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/input/touchscreen/touchscreen_mmi:touchscreen_mmi",
+        "//vendor/motorola/sm8845-modules/motorola/drivers/mmi_info:mmi_info",
     ],
 )
