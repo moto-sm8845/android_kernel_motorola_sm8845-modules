@@ -20,7 +20,13 @@ moto_ddk_module(
         "CONFIG_ENABLE_GTP_PALM_CANCEL",
         "CONFIG_ENABLE_GTP_PALM_CANCEL_BY_ID",
         "CONFIG_TOUCHIRQ_UPDATE_QOS",
-    ],
+    ] + select({
+        "//vendor/motorola/sm8845:avr_touchscreen_enabled": [
+            "CONFIG_TOUCHCLASS_MMI_FORCE_ENABLE_GESTURES",
+            "CONFIG_HIGH_REPORT_RATE_FOLLOWS_SWIPE_RESPONSIVENESS",
+        ],
+        "//conditions:default": [],
+    }),
     deps_ext = [
         "//vendor/motorola/sm8845-modules/motorola/drivers/input/touchscreen/touchscreen_mmi:touchscreen_mmi",
         "//vendor/motorola/sm8845-modules/motorola/drivers/mmi_info:mmi_info",

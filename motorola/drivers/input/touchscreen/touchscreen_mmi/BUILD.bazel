@@ -13,7 +13,12 @@ moto_ddk_module(
         "CONFIG_TOUCHCLASS_MMI_IRQ_ON_ONCE",
         "CONFIG_TOUCHSCREEN_DEVICE_VIRTUAL_PATH",
         "CONFIG_BOARD_USES_DOUBLE_TAP_CTRL",
-    ],
+    ] + select({
+        "//vendor/motorola/sm8845:avr_touchscreen_enabled": [
+            "CONFIG_TOUCHCLASS_MMI_FORCE_ENABLE_GESTURES",
+        ],
+        "//conditions:default": [],
+    }),
     deps_ext = [
         "//vendor/motorola/sm8845:drivers/soc/qcom/panel_event_notifier",
         "//vendor/motorola/sm8845-modules/qcom/opensource/display-drivers:msm_drm",
