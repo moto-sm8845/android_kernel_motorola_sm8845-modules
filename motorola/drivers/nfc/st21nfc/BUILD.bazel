@@ -1,0 +1,12 @@
+load("//vendor/motorola/sm8845:kleaf-scripts/moto/moto_modules_define.bzl", "moto_ddk_module")
+
+moto_ddk_module(
+    name = "st21nfc",
+    srcs = [
+        "st21nfc.c",
+    ],
+    deps_ext = [
+        "//vendor/motorola/sm8845-modules/motorola/drivers/mmi_info:mmi_info",
+    ],
+)
+

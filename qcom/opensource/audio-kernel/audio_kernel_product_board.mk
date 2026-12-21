@@ -50,7 +50,7 @@ PRODUCT_PACKAGES += $(KERNEL_MODULES_OUT)/wcd938x_slave_dlkm.ko
 ifneq (,$(filter avr% eletre% lineage_avr% lineage_eletre%, $(TARGET_PRODUCT)))
 PRODUCT_PACKAGES += $(KERNEL_MODULES_OUT)/aw882xx_dlkm.ko
 endif
-ifneq (,$(filter vantage% vantg% blanc% makalu%, $(TARGET_PRODUCT)))
+ifneq (,$(filter vantage% vantg% blanc% makalu% lineage_vantage% lineage_vantg% lineage_blanc% lineage_makalu%, $(TARGET_PRODUCT)))
 PRODUCT_PACKAGES += $(KERNEL_MODULES_OUT)/tfa98xx_dlkm.ko
 endif
 endif

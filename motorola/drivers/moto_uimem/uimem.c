@@ -37,7 +37,7 @@
 
 #include "uimem_trace.h"
 #include "uimem.h"
-#include "msched_common.h"
+#include "../moto_sched/msched_common.h"
 
 #define SUPPLIER_THREAD_NAME "uimem_supplier"
 struct pool_supplier {

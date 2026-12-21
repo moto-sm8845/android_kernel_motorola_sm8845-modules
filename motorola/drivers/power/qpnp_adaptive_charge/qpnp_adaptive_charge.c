@@ -52,6 +52,7 @@ static struct adap_chg_data {
 int upper_limit = -1;
 int lower_limit = -1;
 int blocking = 0;
+int charging_enabled = 1;
 
 #define ADAPTIVE_CHARGING_VOTER	"ADAPTIVE_CHARGING_VOTER"
 
@@ -114,8 +115,14 @@ static void update(struct adap_chg_data *data)
 		return;
 	}
 
-	pr_info("Batt cap is %d, upper limit is %d, lower limit is %d\n",
-		data->batt_capacity, upper_limit, lower_limit);
+	pr_info("Batt cap is %d, upper limit is %d, lower limit is %d, charging_enabled is %d\n",
+		data->batt_capacity, upper_limit, lower_limit, charging_enabled);
+
+	if (!charging_enabled) {
+		suspend_charging(false);
+		stop_charging(true);
+		return;
+	}
 
 	if (upper_limit != -1) {
 		/* If no lower limit is defined, we are in Auto Mode */
@@ -214,6 +221,35 @@ static int set_lower_limit(const char *val, const struct kernel_param *kp)
 	return 0;
 }
 
+static int set_charging_enabled(const char *val, const struct kernel_param *kp)
+{
+	int rc;
+	bool enable;
+
+	if (!adap_chg_data.init_success)
+		return -ENODEV;
+
+	rc = kstrtobool(val, &enable);
+	if (rc)
+		return rc;
+
+	charging_enabled = enable ? 1 : 0;
+	pr_info("set charging_enabled to %d\n", charging_enabled);
+	if (charging_enabled) {
+		update(&adap_chg_data);
+	} else {
+		suspend_charging(false);
+		stop_charging(true);
+	}
+
+	return 0;
+}
+
+static int get_charging_enabled(char *buffer, const struct kernel_param *kp)
+{
+	return scnprintf(buffer, PAGE_SIZE, "%d\n", charging_enabled);
+}
+
 static int set_blocking(const char *val, const struct kernel_param *kp)
 {
 	return -EINVAL;
@@ -272,6 +308,12 @@ static struct kernel_param_ops blocking_ops =
 	.get = &get_blocking,
 };
 
+static struct kernel_param_ops charging_enabled_ops =
+{
+	.set = &set_charging_enabled,
+	.get = &get_charging_enabled,
+};
+
 module_param_cb(upper_limit,
     &upper_limit_ops,
     &upper_limit,
@@ -290,6 +332,12 @@ module_param_cb(blocking,
     S_IRUGO
 );
 
+module_param_cb(charging_enabled,
+    &charging_enabled_ops,
+    &charging_enabled,
+    S_IRUGO | S_IWUSR
+);
+
 #define ADAP_INIT_SUCCESS 0
 #define ADAP_INIT_FAILED 1
 #define ADAP_INIT_RERUN 2
@@ -297,6 +345,7 @@ static int qpnp_adap_chg_init_work(void)
 {
 	upper_limit = -1;
 	lower_limit = -1;
+	charging_enabled = 1;
 	adap_chg_data.init_success = false;
 	adap_chg_data.charging_suspended = false;
 	adap_chg_data.charging_stopped = false;

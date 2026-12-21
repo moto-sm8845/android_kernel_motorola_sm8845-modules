@@ -86,6 +86,10 @@ QDF_STATUS hdd_update_mac_serial(struct hdd_context *hdd_ctx)
 
     struct device_node *chosen_node = NULL;
     computedMac = (char*)qdf_mem_malloc(QDF_MAC_ADDR_SIZE);
+    if (!computedMac) {
+        hdd_err("%s: failed to allocate computedMac\n", __func__);
+        return QDF_STATUS_E_NOMEM;
+    }
 
     chosen_node = of_find_node_by_name(NULL, "chosen");
     hdd_err("%s: get chosen node \n", __func__);
@@ -93,6 +97,7 @@ QDF_STATUS hdd_update_mac_serial(struct hdd_context *hdd_ctx)
     if (!chosen_node)
     {
         hdd_err("%s: get chosen node read failed \n", __func__);
+        qdf_status = QDF_STATUS_E_FAILURE;
         goto config_exit;
     } else {
         cmd_line = of_get_property(chosen_node, "bootargs", &len);
@@ -110,7 +115,7 @@ QDF_STATUS hdd_update_mac_serial(struct hdd_context *hdd_ctx)
             } else {
                 buffer += strlen(DEVICE_SERIALNO_BOOTARG);
                 bufferPtr = buffer;
-                while (*bufferPtr != ' ') {
+                while (*bufferPtr != '\0' && *bufferPtr != ' ') {
                     bufferPtr++;
                     serialnoLen = serialnoLen + 1;
                 }
@@ -132,6 +137,7 @@ QDF_STATUS hdd_update_mac_serial(struct hdd_context *hdd_ctx)
     hdd_populate_random_mac_addr(hdd_ctx, QDF_MAX_CONCURRENCY_PERSONA - 1);
     sme_set_custom_mac_addr(mac_addr);
 config_exit:
+    of_node_put(chosen_node);
     qdf_mem_free(computedMac);
     return qdf_status;
 }
@@ -146,6 +152,10 @@ QDF_STATUS hdd_generate_random_mac_from_serialno(char *serialNo, int serialnoLen
 
     QDF_STATUS cryptoStatus = QDF_STATUS_SUCCESS;
     hashBuf = (char*)qdf_mem_malloc(16);
+    if (!hashBuf) {
+        hdd_err("%s: failed to allocate hashBuf\n", __func__);
+        return QDF_STATUS_E_NOMEM;
+    }
 
     /*Motorola OUI*/
     macAddr[0] = 0x38;
@@ -484,16 +494,18 @@ config_exit:
  * Get parameter value from bootconfig through device-tree chosen node
  */
 QDF_STATUS hdd_get_bootconfig_by_key(struct device_node *chosen_node,
-									char const *key, char *value)
+				     char const *key, char *value,
+				     size_t value_len)
 {
 	const char *bootconfig = NULL;
 	char *buffer = NULL;
 	char *ptr = NULL;
 	char *token = NULL;
+	size_t token_len;
 	QDF_STATUS qdf_status = QDF_STATUS_SUCCESS;
 
 	hdd_enter();
-	if (!chosen_node || !key || !value) {
+	if (!chosen_node || !key || !value || !value_len) {
 		qdf_status = QDF_STATUS_E_INVAL;
 		return qdf_status;
 	}
@@ -509,18 +521,19 @@ QDF_STATUS hdd_get_bootconfig_by_key(struct device_node *chosen_node,
 			qdf_status = QDF_STATUS_E_EXISTS;
 			return qdf_status;
 		} else {
-			if ((buffer = qdf_mem_malloc(strlen(token) + 1)) == NULL) {
+			token_len = strlen(token) + 1;
+			buffer = qdf_mem_malloc(token_len);
+			if (buffer == NULL) {
 				qdf_status = QDF_STATUS_E_NOMEM;
-			    return qdf_status;
+				return qdf_status;
 			}
-			qdf_mem_set(buffer, sizeof(buffer), 0);
-			qdf_mem_copy(buffer, token, strlen(token) + 1);
+			qdf_mem_copy(buffer, token, token_len);
 			ptr = buffer;
 
 			/* parameters is seperated by the newline escape sequence "\n"*/
 			token = strsep(&ptr, "\n");
 			token += strlen(key);
-			qdf_mem_copy(value, token, strlen(token));
+			strscpy(value, token, value_len);
 			hdd_info("%s[%s]", key, value);
 			qdf_mem_free(buffer);
 		}
@@ -557,9 +570,12 @@ QDF_STATUS hdd_update_mac_config(struct hdd_context *hdd_ctx)
 	if (!chosen_node)
 	{
 		hdd_err("get chosen node failed");
+		qdf_status = QDF_STATUS_E_FAILURE;
 		goto config_exit;
 	} else {
-		status = hdd_get_bootconfig_by_key(chosen_node, WIFI_MAC_BOOTCONFIG, value);
+		status = hdd_get_bootconfig_by_key(chosen_node,
+						   WIFI_MAC_BOOTCONFIG, value,
+						   sizeof(value));
 		if (QDF_IS_STATUS_ERROR(status)) {
 			hdd_info("get macaddr from bootargs");
 			cmd_line = of_get_property(chosen_node, "bootargs", &len);
@@ -609,6 +625,12 @@ QDF_STATUS hdd_update_mac_config(struct hdd_context *hdd_ctx)
 		bufferPtr++;
 	}
 
+	if (intf == 0) {
+		hdd_err("No valid MAC address found in utag/bootargs");
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto config_exit;
+	}
+
 	for (i = 0; i < intf; i++)
 		hdd_info("Mac address table from utag: [%s][%s]", macTable[i].name, macTable[i].value);
 
@@ -619,6 +641,7 @@ QDF_STATUS hdd_update_mac_config(struct hdd_context *hdd_ctx)
 	sme_set_custom_mac_addr(customMacAddr);
 
 config_exit:
+	of_node_put(chosen_node);
 	return qdf_status;
 }
 

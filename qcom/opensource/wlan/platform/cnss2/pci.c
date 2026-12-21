@@ -1143,7 +1143,7 @@ void cnss_mhi_controller_set_base(struct cnss_pci_data *pci_priv,
 
 static void cnss_mhi_process_sfr(struct image_info *rddm_image,
 				 struct file_info *info, u8 *sfr,
-				 size_t sfr_len)
+				 size_t sfr_len, bool in_panic)
 {
 	struct mhi_buf *mhi_buf = rddm_image->mhi_buf;
 	u8 *sfr_base_buf, *sfr_cur_ptr;
@@ -1153,7 +1153,8 @@ static void cnss_mhi_process_sfr(struct image_info *rddm_image,
 	u32 seg_idx = info->seg_idx;
 	size_t len;
 
-	sfr_base_buf = kzalloc(info->file_size + 1, GFP_KERNEL);
+	sfr_base_buf = kzalloc(info->file_size + 1,
+			       in_panic ? GFP_ATOMIC : GFP_KERNEL);
 	if (!sfr_base_buf)
 		return;
 	sfr_cur_ptr = sfr_base_buf;
@@ -1233,7 +1234,8 @@ static int cnss_mhi_find_next_file_offset(struct image_info *rddm_image,
 	return 0;
 }
 
-int cnss_pci_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr, size_t sfr_len)
+int cnss_pci_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr, size_t sfr_len,
+		      bool in_panic)
 {
 	struct image_info *rddm_image;
 	struct mhi_buf *mhi_buf;
@@ -1241,36 +1243,55 @@ int cnss_pci_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr, size_t sfr_len)
 	struct rddm_table_info *table_info;
 	struct file_info info;
 	u32 table_size, n;
+	int ret = 0;
 
-	if (!pci_priv || !pci_priv->mhi_ctrl || !pci_priv->mhi_ctrl->rddm_image)
+	if (!pci_priv)
 		return -ENODATA;
+
+	if (!in_panic)
+		mutex_lock(&pci_priv->rddm_lock);
+
+	if (!pci_priv->rddm_collected || !pci_priv->mhi_ctrl ||
+	    !pci_priv->mhi_ctrl->rddm_image) {
+		ret = -ENODATA;
+		goto out;
+	}
 
 	rddm_image = pci_priv->mhi_ctrl->rddm_image;
 	mhi_buf = rddm_image->mhi_buf;
-	rddm_header = (struct rddm_header *)mhi_buf->buf;
+	if (!mhi_buf || !rddm_image->entries || !mhi_buf[0].buf ||
+	    mhi_buf[0].len < 8) {
+		ret = -ENODATA;
+		goto out;
+	}
+
+	rddm_header = (struct rddm_header *)mhi_buf[0].buf;
 
 	memset(&info, 0, sizeof(info));
 
 	if (rddm_header->header_size > sizeof(*rddm_header) ||
-	    rddm_header->header_size < 8) {
-		cnss_pr_err("invalid reported header size %u\n",
-			    rddm_header->header_size);
-		return 0;
+	    rddm_header->header_size < 8 ||
+	    mhi_buf[0].len < rddm_header->header_size) {
+		cnss_pr_err("invalid reported header size %u (seg len %zu)\n",
+			    rddm_header->header_size, mhi_buf[0].len);
+		goto out;
 	}
 
 	table_size = (rddm_header->header_size - 8) / sizeof(*table_info);
 	if (!table_size) {
 		cnss_pr_err("invalid rddm table size %u\n", table_size);
-		return 0;
+		goto out;
 	}
 
 	info.file_offset = (u8 *)rddm_header + rddm_header->header_size;
 	info.rem_seg_len = mhi_buf[0].len - rddm_header->header_size;
 	for (n = 0; n < table_size; n++) {
 		table_info = &rddm_header->table_info[n];
-		if (!strcmp(table_info->file_name, "Q6-SFR.bin")) {
+		if (!strncmp(table_info->file_name, "Q6-SFR.bin",
+			     sizeof(table_info->file_name))) {
 			info.file_size = table_info->size;
-			cnss_mhi_process_sfr(rddm_image, &info, sfr, sfr_len);
+			cnss_mhi_process_sfr(rddm_image, &info, sfr, sfr_len,
+					     in_panic);
 			break;
 		}
 
@@ -1279,7 +1300,11 @@ int cnss_pci_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr, size_t sfr_len)
 			break;
 	}
 
-	return 0;
+out:
+	if (!in_panic)
+		mutex_unlock(&pci_priv->rddm_lock);
+
+	return ret;
 }
 
 void cnss_pci_controller_set_base(struct cnss_pci_data *pci_priv)
@@ -2815,10 +2840,16 @@ static int cnss_pci_set_mhi_state(struct cnss_pci_data *pci_priv,
 
 	switch (mhi_state) {
 	case CNSS_MHI_INIT:
+		mutex_lock(&pci_priv->rddm_lock);
+		pci_priv->rddm_collected = false;
 		ret = mhi_prepare_for_power_up(pci_priv->mhi_ctrl);
+		mutex_unlock(&pci_priv->rddm_lock);
 		break;
 	case CNSS_MHI_DEINIT:
+		mutex_lock(&pci_priv->rddm_lock);
+		pci_priv->rddm_collected = false;
 		mhi_unprepare_after_power_down(pci_priv->mhi_ctrl);
+		mutex_unlock(&pci_priv->rddm_lock);
 		ret = 0;
 		break;
 	case CNSS_MHI_POWER_ON:
@@ -8041,7 +8072,12 @@ int cnss_pci_collect_dump_info(struct cnss_pci_data *pci_priv, bool in_panic)
 
 	if (plat_priv->qdss_mem_seg_len)
 		cnss_pci_dump_qdss_reg(pci_priv);
-	cnss_pci_dump_sfr(pci_priv, NULL, 0);
+	if (!in_panic)
+		mutex_lock(&pci_priv->rddm_lock);
+	pci_priv->rddm_collected = true;
+	if (!in_panic)
+		mutex_unlock(&pci_priv->rddm_lock);
+	cnss_pci_dump_sfr(pci_priv, NULL, 0, in_panic);
 
 	if (!dump_seg) {
 		cnss_pr_warn("FW image dump collection not setup");
@@ -9328,6 +9364,7 @@ static int cnss_pci_probe(struct pci_dev *pci_dev,
 	plat_priv->device_id = pci_dev->device;
 	plat_priv->bus_priv = pci_priv;
 	mutex_init(&pci_priv->bus_lock);
+	mutex_init(&pci_priv->rddm_lock);
 	if (plat_priv->use_pm_domain)
 		dev->pm_domain = &cnss_pm_domain;
 

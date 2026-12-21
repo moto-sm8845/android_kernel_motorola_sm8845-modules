@@ -2573,7 +2573,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset, wonder_e
             soc_label("{}/drivers/soc/qcom/qcom_va_minidump".format(tv)),
         ]
     else:
-        deps = [ "//msm-kernel:all_headers_arm", ]
+        deps = [ soc_label("all_headers_arm"), ]
 
     if target == "neo-la":
         kernel_build = soc_label("{}_base_kernel".format(tv))

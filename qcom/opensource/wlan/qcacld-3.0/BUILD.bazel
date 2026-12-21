@@ -1,7 +1,11 @@
 load("//build/kernel/kleaf:kernel.bzl", "ddk_headers")
-load("//vendor/motorola/sm8845:configs/ext_config/moto_consolidate_config.bzl", "moto_consolidate_config")
+load("//vendor/motorola/sm8845:configs/ext_config/moto_perf_config.bzl", "moto_perf_config", "moto_perf_vantage_config")
 
-_wonder_enabled = moto_consolidate_config.get("CONFIG_WONDER_SUPPORT") == "y"
+_wonder_enabled = (
+    moto_perf_config.get("CONFIG_WONDER_SUPPORT") == "y" or
+    moto_perf_vantage_config.get("CONFIG_WONDER_SUPPORT") == "y"
+)
+
 
 ddk_headers(
     name = "wlan_uapi_headers",

@@ -76,7 +76,7 @@ LOCAL_MODULE_KO_DIRS += asoc/codecs/wsa883x/wsa883x_dlkm.ko
 ifneq (,$(filter avr% eletre% lineage_avr% lineage_eletre%, $(TARGET_PRODUCT)))
 LOCAL_MODULE_KO_DIRS += asoc/codecs/aw882xx/aw882xx_dlkm.ko
 endif
-ifneq (,$(filter vantage% vantg% blanc% makalu%, $(TARGET_PRODUCT)))
+ifneq (,$(filter vantage% vantg% blanc% makalu% lineage_vantage% lineage_vantg% lineage_blanc% lineage_makalu%, $(TARGET_PRODUCT)))
 LOCAL_MODULE_KO_DIRS += asoc/codecs/tfa98xx/tfa98xx_dlkm.ko
 endif
 LOCAL_MODULE_KO_DIRS += asoc/codecs/wcd939x/wcd939x_dlkm.ko

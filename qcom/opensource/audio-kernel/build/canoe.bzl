@@ -74,6 +74,7 @@ def define_canoe():
             "CONFIG_SND_SOC_WSA885X_I2C",
             "CONFIG_SND_SOC_SIMPLE_AMP",
             "CONFIG_SND_SOC_TFA98XX_SEN_MI2S",
+            "CONFIG_SND_SOC_AW882XX_SEN_MI2S",
         ]
     )
   elif mmi_product_name in ["avr", "eletre"]:
@@ -146,6 +147,7 @@ def define_canoe():
             "CONFIG_SND_SOC_QMP",
             "CONFIG_SND_SOC_WSA885X_I2C",
             "CONFIG_SND_SOC_SIMPLE_AMP",
+            "CONFIG_SND_SOC_TFA98XX_SEN_MI2S",
             "CONFIG_SND_SOC_AW882XX_SEN_MI2S",
         ]
     )

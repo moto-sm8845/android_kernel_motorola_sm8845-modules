@@ -209,6 +209,8 @@ struct cnss_pci_data {
 	struct delayed_work time_sync_work;
 	u8 disable_pc;
 	struct mutex bus_lock; /* mutex for suspend and resume bus */
+	struct mutex rddm_lock; /* mutex for RDDM/SFR image lifecycle */
+	bool rddm_collected;
 	struct cnss_pci_debug_reg *debug_reg;
 	struct cnss_misc_reg *wcss_reg;
 	struct cnss_misc_reg *pcie_reg;
@@ -412,7 +414,8 @@ int cnss_pci_get_iova_ipa(struct cnss_pci_data *pci_priv, u64 *addr,
 			  u64 *size);
 bool cnss_pci_is_smmu_s1_enabled(struct cnss_pci_data *pci_priv);
 void cnss_pci_handle_linkdown(struct cnss_pci_data *pci_priv);
-int cnss_pci_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr, size_t sfr_len);
+int cnss_pci_dump_sfr(struct cnss_pci_data *pci_priv, u8 *sfr, size_t sfr_len,
+		      bool in_panic);
 void cnss_pci_controller_set_base(struct cnss_pci_data *pci_priv);
 int cnss_pci_update_time_sync_period(struct cnss_pci_data *pci_priv,
 				     unsigned int time_sync_period);
