@@ -16261,6 +16261,7 @@ wlan_get_moto_product_info(struct moto_product_info *product_info)
 	const char *p_boot_param = NULL;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	char *ptr = NULL;
+	uint32_t device_len;
 	struct device_node *chosen_node = of_find_node_by_path("/chosen");
 
 	if (chosen_node == NULL)
@@ -16279,8 +16280,20 @@ wlan_get_moto_product_info(struct moto_product_info *product_info)
 		status = QDF_STATUS_E_NULL_VALUE;
 		goto err;
 	}
-	qdf_mem_copy(product_info->device, p_boot_param, (ptr - p_boot_param));
-	qdf_mem_set(product_info->device + (ptr - p_boot_param), 0, 1);
+
+	/* Both halves have to fit, with the device half's NUL terminator */
+	device_len = (uint32_t)(ptr - p_boot_param);
+	if (!device_len || device_len >= MOTO_DEVICE_INFO_LENGTH ||
+	    strlen(ptr + 1) >= MOTO_DEVICE_INFO_LENGTH) {
+		hdd_err("%s does not fit %d byte fields: %s",
+			MOTO_BUILD_PROD_NAME_PARAM, MOTO_DEVICE_INFO_LENGTH,
+			p_boot_param);
+		status = QDF_STATUS_E_INVAL;
+		goto err;
+	}
+
+	qdf_mem_copy(product_info->device, p_boot_param, device_len);
+	qdf_mem_set(product_info->device + device_len, 0, 1);
 	qdf_mem_copy(product_info->variable, ptr + 1, strlen(ptr + 1) + 1);
 	hdd_debug("device:%s, variable:%s", product_info->device,
 		  product_info->variable);

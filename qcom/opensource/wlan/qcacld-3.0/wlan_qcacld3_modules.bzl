@@ -2551,7 +2551,7 @@ _conditional_srcs = {
     },
 }
 
-def _define_module_for_target_variant_chipset(target, variant, chipset, wonder_enabled = False):
+def _define_module_for_target_variant_chipset(target, variant, chipset, wonder_enabled = False, wonder_vantage_enabled = False):
     tvc = "{}_{}_{}".format(target, variant, chipset)
     tv = "{}_{}".format(target, variant)
     name = "{}_qca_cld_{}".format(tv, chipset)
@@ -2573,7 +2573,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset, wonder_e
             soc_label("{}/drivers/soc/qcom/qcom_va_minidump".format(tv)),
         ]
     else:
-        deps = [ "//msm-kernel:all_headers_arm", ]
+        deps = [ soc_label("all_headers_arm"), ]
 
     if target == "neo-la":
         kernel_build = soc_label("{}_base_kernel".format(tv))
@@ -2784,15 +2784,15 @@ def _define_module_for_target_variant_chipset(target, variant, chipset, wonder_e
 
     # Determine wonder support
     deps += select({
-        ":wonder_enabled": ["//motorola/kernel/modules/drivers/wonder:wonder_headers"],
-        "//conditions:default": ["//motorola/kernel/modules/drivers/wonder:wonder_headers"] if wonder_enabled else [],
+        soc_label("moto_product_vantage"): ["//vendor/motorola/sm8845-modules/motorola/drivers/wonder:wonder_headers"] if wonder_vantage_enabled else [],
+        "//conditions:default": ["//vendor/motorola/sm8845-modules/motorola/drivers/wonder:wonder_headers"] if wonder_enabled else [],
     })
 
     wonder_srcs = "wonder_srcs_{}".format(tvc)
     native.filegroup(
         name = wonder_srcs,
         srcs = select({
-            ":wonder_enabled": ["core/hdd/src/wlan_hdd_wondertap.c"],
+            soc_label("moto_product_vantage"): ["core/hdd/src/wlan_hdd_wondertap.c"] if wonder_vantage_enabled else ["core/hdd/inc/wlan_hdd_wondertap.h"],
             "//conditions:default": ["core/hdd/src/wlan_hdd_wondertap.c"] if wonder_enabled else ["core/hdd/inc/wlan_hdd_wondertap.h"],
         }),
         visibility = ["//visibility:private"],
@@ -2878,10 +2878,10 @@ def define_dist(target, variant, chipsets):
             destdir = "out/target/product/{}/dlkm/lib/modules/".format(target),
         )
 
-def define_modules(wonder_enabled = False):
+def define_modules(wonder_enabled = False, wonder_vantage_enabled = False):
     for (t, v) in get_all_variants():
         chipsets = _target_chipset_map.get(t)
         if chipsets:
             for c in chipsets:
-                _define_module_for_target_variant_chipset(t, v, c, wonder_enabled = wonder_enabled)
+                _define_module_for_target_variant_chipset(t, v, c, wonder_enabled = wonder_enabled, wonder_vantage_enabled = wonder_vantage_enabled)
             define_dist(t, v, chipsets)
