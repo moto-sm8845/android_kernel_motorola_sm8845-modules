@@ -1567,7 +1567,6 @@ static int goodix_thp_pen_input_dev_init(struct goodix_thp_core *core_data)
 void goodix_thp_pen_input_dev_exit(struct goodix_thp_core *core_data)
 {
         input_unregister_device(core_data->pen_dev);
-        input_free_device(core_data->pen_dev);
 }
 
 static void goodix_thp_force_release_all(struct goodix_thp_core *core_data)
@@ -2026,8 +2025,8 @@ input_dev_reg_err:
 
 static void goodix_thp_input_agent_exit(struct goodix_thp_core *core_data)
 {
-        input_unregister_device(core_data->input_dev);
         misc_deregister(&core_data->input_misc_dev);
+        input_unregister_device(core_data->input_dev);
 }
 
 /* Description:switch scan_rate
@@ -2312,19 +2311,26 @@ static ssize_t goodix_thp_reg_rw_store(struct device *dev,
 {
         struct goodix_thp_core *cd = dev_get_drvdata(dev);
         struct thp_ts_device *ts_dev = cd->ts_dev;
+	char kbuf[128];
 	char *pos = NULL;
 	char *token = NULL;
 	long result = 0;
+	u32 addr = 0, len = 0;
 	int i;
+	size_t copy_len;
 
-	if (!buf || !count) {
+	if (!buf || count < 2) {
 		ts_err(ts_dev->dev, "invalid parame");
 		goto err_out;
 	}
 
-	if (buf[0] == 'r') {
+	copy_len = min_t(size_t, count, sizeof(kbuf) - 1);
+	memcpy(kbuf, buf, copy_len);
+	kbuf[copy_len] = '\0';
+
+	if (kbuf[0] == 'r') {
 		rw_flag = 1;
-	} else if (buf[0] == 'w') {
+	} else if (kbuf[0] == 'w') {
 		rw_flag = 2;
 	} else {
 		ts_err(ts_dev->dev, "string must start with 'r/w'");
@@ -2332,7 +2338,7 @@ static ssize_t goodix_thp_reg_rw_store(struct device *dev,
 	}
 
 	/* get addr */
-	pos = (char *)buf;
+	pos = kbuf;
 	pos += 2;
 	token = strsep(&pos, ":");
 	if (!token) {
@@ -2343,8 +2349,8 @@ static ssize_t goodix_thp_reg_rw_store(struct device *dev,
 			ts_err(ts_dev->dev, "failed get addr info");
 			goto err_out;
 		}
-		rw_addr = (u32)result;
-		ts_info(ts_dev->dev, "rw addr is 0x%x", rw_addr);
+		addr = (u32)result;
+		ts_info(ts_dev->dev, "rw addr is 0x%x", addr);
 	}
 
 	/* get length */
@@ -2357,17 +2363,20 @@ static ssize_t goodix_thp_reg_rw_store(struct device *dev,
 			ts_err(ts_dev->dev, "failed get length info");
 			goto err_out;
 		}
-		rw_len = (u32)result;
-		if (rw_len > sizeof(store_buf)) {
+		if (result <= 0 || result > sizeof(store_buf)) {
 			ts_err(ts_dev->dev, "data len > %lu", sizeof(store_buf));
 			goto err_out;
 		}
+		len = (u32)result;
 	}
 
-	if (rw_flag == 1)
+	if (rw_flag == 1) {
+		rw_addr = addr;
+		rw_len = len;
 		return count;
+	}
 
-	for (i = 0; i < rw_len; i++) {
+	for (i = 0; i < len; i++) {
 		token = strsep(&pos, ":");
 		if (!token) {
 			ts_err(ts_dev->dev, "invalid data info");
@@ -2381,10 +2390,12 @@ static ssize_t goodix_thp_reg_rw_store(struct device *dev,
 		}
 	}
 
-        if (rw_addr == ts_dev->board_data.cmd_addr) {
-                put_frame_list(cd, REQUEST_TYPE_CMD, store_buf, rw_len);
+	rw_addr = addr;
+	rw_len = len;
+        if (addr == ts_dev->board_data.cmd_addr) {
+                put_frame_list(cd, REQUEST_TYPE_CMD, store_buf, len);
         } else {
-                ts_dev->hw_ops->write(ts_dev, rw_addr, store_buf, rw_len);
+                ts_dev->hw_ops->write(ts_dev, addr, store_buf, len);
         }
 
 	return count;
@@ -3157,6 +3168,25 @@ static void goodix_cleanup_cpu_boost(struct goodix_thp_core *core_data)
  * goodix_thp_probe - called by kernel when a Goodix touch
  *  platform driver is added.
  */
+#ifdef CONFIG_TOUCHIRQ_UPDATE_QOS
+static void goodix_thp_qos_exit(struct goodix_thp_core *core_data)
+{
+        if (!core_data->pm_qos_state)
+                return;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,10,0)
+        if (cpu_latency_qos_request_active(&core_data->pm_qos_req))
+                cpu_latency_qos_remove_request(&core_data->pm_qos_req);
+#else
+        pm_qos_remove_request(&core_data->pm_qos_req);
+#endif
+        core_data->pm_qos_state = 0;
+}
+#else
+static void goodix_thp_qos_exit(struct goodix_thp_core *core_data)
+{
+}
+#endif
+
 static int goodix_thp_probe(struct platform_device *pdev)
 {
         struct goodix_thp_core *core_data = NULL;
@@ -3336,6 +3366,7 @@ static int goodix_thp_probe(struct platform_device *pdev)
                 core_data->rate_configs = parse_stylus_report_rate_config(tdev->dev, &core_data->config_count);
                 if (!core_data->rate_configs) {
                         ts_err(tdev->dev, "Failed to parse stylus rate config");
+                        r = -EINVAL;
                         goto err_irq_setup;
                 }
         }
@@ -3371,6 +3402,7 @@ static int goodix_thp_probe(struct platform_device *pdev)
         return 0;
 
 err_irq_setup:
+        goodix_thp_qos_exit(core_data);
         goodix_thp_sysfs_exit(core_data);
 err_wakeup_source_register_failed:
 err_sysfs_init:
@@ -3400,6 +3432,9 @@ static void goodix_thp_remove(struct platform_device *pdev)
         ts_info(tdev->dev, "goodix_ts_mmi_dev_unregister");
         goodix_ts_mmi_dev_unregister(pdev);
 #endif
+        cancel_delayed_work_sync(&core_data->esd_work);
+        cancel_delayed_work_sync(&core_data->post_resume_work);
+        goodix_thp_qos_exit(core_data);
         goodix_thp_power_off(core_data);
         goodix_thp_sysfs_exit(core_data);
         goodix_thp_input_agent_exit(core_data);

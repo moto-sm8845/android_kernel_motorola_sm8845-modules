@@ -221,6 +221,8 @@ retry:
                 if (!page) {
                     trace_pools_status("%s: index %d, mt %d",
                         __func__, i, j);
+                    if (kthread_should_stop())
+                        return count;
                     usleep_range(1000, 2000);
                     goto retry;
                 }
@@ -307,13 +309,12 @@ static int uimem_pools_create(void)
         pools[i]->order = props[i].order;
     }
 
-    sysctl_uimem_stats = kmalloc_array(pools_size * POOL_NR_MIGRATE_TYPES,
+    sysctl_uimem_stats = kcalloc(pools_size * POOL_NR_MIGRATE_TYPES,
                             sizeof(int), GFP_KERNEL);
     if (!sysctl_uimem_stats) {
         pr_err("No memory for proc ctl\n");
         goto error;
     }
-    memset(sysctl_uimem_stats, 0, pools_size * POOL_NR_MIGRATE_TYPES);
 
     ret = uimem_supplier_create();
     if (unlikely(ret < 0)) {
@@ -527,6 +528,7 @@ static void uimem_unregister_vendor_hook(void)
     //unregister_trace_android_vh_alloc_pages_reclaim_bypass(uimem_alloc_from_pool, NULL);
     UNREGISTER_ANDROID_VH_HOOK(si_meminfo_adjust);
     UNREGISTER_ANDROID_VH_ALIAS_HOOK(alloc_pages_reclaim_bypass, uimem_alloc_from_pool);
+    tracepoint_synchronize_unregister();
 }
 
 static struct ctl_table uimem_ctl[] = {
@@ -546,15 +548,23 @@ static struct ctl_table uimem_ctl[] = {
 	},
 };
 
+static struct ctl_table_header *uimem_ctl_hdr;
+
 static void uimem_register_ctl(void)
 {
-	struct ctl_table_header *ctl_hdr;
-
     uimem_ctl[0].data = sysctl_uimem_stats;
     uimem_ctl[0].maxlen = sizeof(int) * pools_size * POOL_NR_MIGRATE_TYPES;
-    ctl_hdr = register_sysctl("uimem", uimem_ctl);
+    uimem_ctl_hdr = register_sysctl("uimem", uimem_ctl);
 
-	kmemleak_not_leak(ctl_hdr);
+	kmemleak_not_leak(uimem_ctl_hdr);
+}
+
+static void uimem_unregister_ctl(void)
+{
+    if (uimem_ctl_hdr) {
+        unregister_sysctl_table(uimem_ctl_hdr);
+        uimem_ctl_hdr = NULL;
+    }
 }
 
 static int __init uimem_init(void)
@@ -580,8 +590,11 @@ static void __exit uimem_exit(void)
 {
     sysctl_uimem_enable = false;
 
+    uimem_unregister_ctl();
     uimem_unregister_vendor_hook();
     uimem_pools_destory();
+    kfree(sysctl_uimem_stats);
+    sysctl_uimem_stats = NULL;
 }
 
 module_init(uimem_init);

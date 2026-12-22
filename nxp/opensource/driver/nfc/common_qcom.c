@@ -122,6 +122,7 @@ int nfc_ldo_config(struct device *dev, struct nfc_dev *nfc_dev)
 	if (ret < 0) {
 		pr_err("NxpDrv: %s: LDO voting failed, ret = %d\n", __func__, ret);
 		regulator_put(nfc_dev->reg);
+		nfc_dev->reg = NULL;
 	}
 	return ret;
 }

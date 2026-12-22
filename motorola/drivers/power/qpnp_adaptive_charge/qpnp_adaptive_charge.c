@@ -199,14 +199,15 @@ static int set_upper_limit(const char *val, const struct kernel_param *kp)
 	int rc;
 	long new_limit;
 
-	if (!adap_chg_data.init_success)
-		return -ENODEV;
-
 	rc = kstrtol(val, 0, &new_limit);
 	if (rc)
 		return rc;
 
 	mutex_lock(&adap_chg_data.lock);
+	if (!adap_chg_data.init_success) {
+		mutex_unlock(&adap_chg_data.lock);
+		return -ENODEV;
+	}
 	/* If both lower is off then turn it off */
 	if (lower_limit == -1 && new_limit == -1)
 		upper_limit = new_limit;
@@ -229,14 +230,15 @@ static int set_lower_limit(const char *val, const struct kernel_param *kp)
 	int rc;
 	long new_limit;
 
-	if (!adap_chg_data.init_success)
-		return -ENODEV;
-
 	rc = kstrtol(val, 0, &new_limit);
 	if (rc)
 		return rc;
 
 	mutex_lock(&adap_chg_data.lock);
+	if (!adap_chg_data.init_success) {
+		mutex_unlock(&adap_chg_data.lock);
+		return -ENODEV;
+	}
 	if (new_limit >= -1 && new_limit < upper_limit)
 		lower_limit = new_limit;
 	else
@@ -254,24 +256,18 @@ static int set_charging_enabled(const char *val, const struct kernel_param *kp)
 	int rc;
 	bool enable;
 
-	if (!adap_chg_data.init_success)
-		return -ENODEV;
-
 	rc = kstrtobool(val, &enable);
 	if (rc)
 		return rc;
 
 	mutex_lock(&adap_chg_data.lock);
+	if (!adap_chg_data.init_success) {
+		mutex_unlock(&adap_chg_data.lock);
+		return -ENODEV;
+	}
 	charging_enabled = enable ? 1 : 0;
 	pr_info("set charging_enabled to %d\n", charging_enabled);
-	if (charging_enabled) {
-		suspend_charging(false);
-		stop_charging(false);
-		update(&adap_chg_data);
-	} else {
-		suspend_charging(false);
-		stop_charging(true);
-	}
+	update(&adap_chg_data);
 	mutex_unlock(&adap_chg_data.lock);
 
 	return 0;
@@ -381,6 +377,23 @@ module_param_cb(charging_enabled,
 #define ADAP_INIT_SUCCESS 0
 #define ADAP_INIT_FAILED 1
 #define ADAP_INIT_RERUN 2
+
+static void qpnp_adap_chg_put_psys(void)
+{
+	if (adap_chg_data.batt_psy) {
+		power_supply_put(adap_chg_data.batt_psy);
+		adap_chg_data.batt_psy = NULL;
+	}
+	if (adap_chg_data.usb_psy) {
+		power_supply_put(adap_chg_data.usb_psy);
+		adap_chg_data.usb_psy = NULL;
+	}
+	if (adap_chg_data.dc_psy) {
+		power_supply_put(adap_chg_data.dc_psy);
+		adap_chg_data.dc_psy = NULL;
+	}
+}
+
 static int qpnp_adap_chg_init_work(void)
 {
 	mutex_lock(&adap_chg_data.lock);
@@ -427,8 +440,10 @@ static int qpnp_adap_chg_init_work(void)
 	adap_chg_data.init_success = true;
 	return ADAP_INIT_SUCCESS;
 fail:
+	qpnp_adap_chg_put_psys();
 	return ADAP_INIT_FAILED;
 psy_fail:
+	qpnp_adap_chg_put_psys();
 	return ADAP_INIT_RERUN;
 
 }
@@ -450,29 +465,35 @@ static int __init qpnp_adap_chg_init(void)
 	int ret = ADAP_INIT_FAILED;
 
 	mutex_init(&adap_chg_data.lock);
+	INIT_DELAYED_WORK(&adap_chg_data.reinit_work, adap_reinit_work);
 
 	ret = qpnp_adap_chg_init_work();
 
 	if (ret == ADAP_INIT_RERUN) {
-		INIT_DELAYED_WORK(&adap_chg_data.reinit_work, adap_reinit_work);
 		schedule_delayed_work(&adap_chg_data.reinit_work,
 					      msecs_to_jiffies(5000));
 		return ADAP_INIT_SUCCESS;
-	} else
-		return ret;
+	} else if (ret != ADAP_INIT_SUCCESS) {
+		return -ENODEV;
+	}
+	return 0;
 }
 
 static void qpnp_adap_chg_exit(void)
 {
-	if(adap_chg_data.init_success) {
-		cancel_work_sync(&adap_chg_data.update);
+	if (adap_chg_data.init_success)
 		power_supply_unreg_notifier(&adap_chg_data.ps_notif);
-	}
+
+	cancel_delayed_work_sync(&adap_chg_data.reinit_work);
+	cancel_work_sync(&adap_chg_data.update);
 
 	mutex_lock(&adap_chg_data.lock);
 	stop_charging(false);
 	suspend_charging(false);
+	adap_chg_data.init_success = false;
 	mutex_unlock(&adap_chg_data.lock);
+
+	qpnp_adap_chg_put_psys();
 }
 
 module_init(qpnp_adap_chg_init);
