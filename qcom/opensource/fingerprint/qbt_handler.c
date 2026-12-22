@@ -1415,7 +1415,8 @@ static int qbt_probe(struct platform_device *pdev)
 		goto err_irq;
 	}
 	drvdata->fd_gpio.irq_enabled = false;
-	disable_irq(drvdata->fd_gpio.irq);
+	if (drvdata->is_wuhb_connected)
+		disable_irq(drvdata->fd_gpio.irq);
 
 	rc = setup_ipc_irq(pdev, drvdata);
 	if (rc < 0) {
