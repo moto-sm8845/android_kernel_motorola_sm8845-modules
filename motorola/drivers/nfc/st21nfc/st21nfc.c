@@ -39,6 +39,7 @@
 #include <linux/st21nfc.h>
 #include <linux/of_gpio.h>
 #include <linux/clk.h>
+#include <linux/pinctrl/consumer.h>
 
 #ifdef QCOM_NFC_CLK_REQ_WAKE_SET
 #include <linux/pinctrl/qcom-pinctrl.h>
@@ -96,6 +97,9 @@ struct st21nfc_dev {
 	struct	clk		*s_clk;
 	u8 *read_buf;
 	u8 *write_buf;
+	struct pinctrl *pinctrl;
+	struct pinctrl_state *pinctrl_active;
+	struct pinctrl_state *pinctrl_suspend;
 };
 
 /*
@@ -655,29 +659,46 @@ static struct attribute_group st21nfc_attr_grp = {
 };
 
 #ifdef CONFIG_OF
+static int nfc_get_gpio(struct device_node *np, const char *legacy,
+			const char *standard)
+{
+	int gpio;
+
+	gpio = of_get_named_gpio(np, legacy, 0);
+	if (!gpio_is_valid(gpio))
+		gpio = of_get_named_gpio(np, standard, 0);
+	return gpio;
+}
+
 static int nfc_parse_dt(struct device *dev, struct st21nfc_platform_data *pdata)
 {
 	int r = 0;
 	struct device_node *np = dev->of_node;
+	bool put_np = false;
 
-	np = of_find_compatible_node(NULL, NULL, "st,st21nfc");
-	if (IS_ERR_OR_NULL(np)) {
-		pr_err("[dsc] cannot find compatible node \"%s\"", "st,st21nfc");
-		return -ENODEV;
+	if (!np) {
+		np = of_find_compatible_node(NULL, NULL, "st,st21nfc");
+		if (IS_ERR_OR_NULL(np)) {
+			pr_err("[dsc] cannot find compatible node \"%s\"", "st,st21nfc");
+			return -ENODEV;
+		}
+		put_np = true;
 	}
 
-	pdata->reset_gpio = of_get_named_gpio(np, "st,reset_gpio", 0);
+	pdata->reset_gpio = nfc_get_gpio(np, "st,reset_gpio", "reset-gpios");
 	if ((!gpio_is_valid(pdata->reset_gpio))) {
 		pr_err("[dsc]fail to get reset_gpio\n");
-		return -EINVAL;
+		r = -EINVAL;
+		goto out;
 	}
-	pdata->irq_gpio = of_get_named_gpio(np, "st,irq_gpio", 0);
+	pdata->irq_gpio = nfc_get_gpio(np, "st,irq_gpio", "irq-gpios");
 	if ((!gpio_is_valid(pdata->irq_gpio))) {
 		pr_err("[dsc]fail to get irq_gpio\n");
-		return -EINVAL;
+		r = -EINVAL;
+		goto out;
 	}
 
-	pdata->clkreq_gpio = of_get_named_gpio(np, "st,clkreq_gpio", 0);
+	pdata->clkreq_gpio = nfc_get_gpio(np, "st,clkreq_gpio", "clkreq-gpios");
 	if ((!gpio_is_valid(pdata->clkreq_gpio)))
 		pr_err("[dsc][OPTIONAL] fail to get clkreq_gpio\n");
 
@@ -685,6 +706,9 @@ static int nfc_parse_dt(struct device *dev, struct st21nfc_platform_data *pdata)
 	pr_info("[dsc]get reset_gpio[%d], \
 	 irq_gpio[%d], polarity_mode[%d]\n",pdata->reset_gpio,
 	   pdata->irq_gpio, pdata->polarity_mode);
+out:
+	if (put_np)
+		of_node_put(np);
 	return r;
 }
 #else
@@ -775,6 +799,24 @@ static int st21nfc_probe(struct i2c_client *client,
 	st21nfc_dev->platform_data.reset_gpio = platform_data->reset_gpio;
 	st21nfc_dev->platform_data.polarity_mode = platform_data->polarity_mode;
 	st21nfc_dev->platform_data.client = client;
+
+	st21nfc_dev->pinctrl = devm_pinctrl_get(&client->dev);
+	if (IS_ERR(st21nfc_dev->pinctrl)) {
+		pr_warn("pinctrl not available: %ld\n", PTR_ERR(st21nfc_dev->pinctrl));
+		st21nfc_dev->pinctrl = NULL;
+	} else {
+		st21nfc_dev->pinctrl_active =
+			pinctrl_lookup_state(st21nfc_dev->pinctrl, "nfc_active");
+		if (IS_ERR(st21nfc_dev->pinctrl_active))
+			st21nfc_dev->pinctrl_active = NULL;
+		st21nfc_dev->pinctrl_suspend =
+			pinctrl_lookup_state(st21nfc_dev->pinctrl, "nfc_suspend");
+		if (IS_ERR(st21nfc_dev->pinctrl_suspend))
+			st21nfc_dev->pinctrl_suspend = NULL;
+		if (st21nfc_dev->pinctrl_active)
+			pinctrl_select_state(st21nfc_dev->pinctrl,
+					     st21nfc_dev->pinctrl_active);
+	}
 
 	st21nfc_dev->read_buf = kmalloc(MAX_BUFFER_SIZE, GFP_ATOMIC);
 	if (!st21nfc_dev->read_buf ) {
@@ -1039,6 +1081,10 @@ static int st21nfc_suspend(struct device *device)
 	struct i2c_client *client = to_i2c_client(device);
 	struct st21nfc_dev *st21nfc_dev = i2c_get_clientdata(client);
 
+	if (st21nfc_dev->pinctrl && st21nfc_dev->pinctrl_suspend)
+		pinctrl_select_state(st21nfc_dev->pinctrl,
+				     st21nfc_dev->pinctrl_suspend);
+
 	if (device_may_wakeup(&client->dev) && st21nfc_dev->irq_enabled) {
 		if (!enable_irq_wake(client->irq))
 			st21nfc_dev->irq_wake_up = true;
@@ -1056,6 +1102,10 @@ static int st21nfc_resume(struct device *device)
 		if (!disable_irq_wake(client->irq))
 			st21nfc_dev->irq_wake_up = false;
 	}
+
+	if (st21nfc_dev->pinctrl && st21nfc_dev->pinctrl_active)
+		pinctrl_select_state(st21nfc_dev->pinctrl,
+				     st21nfc_dev->pinctrl_active);
 
 	return 0;
 }
