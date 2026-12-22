@@ -264,9 +264,9 @@ struct rddm_header {
  */
 struct file_info {
 	u8 *file_offset;
-	u32 file_size;
+	size_t file_size;
 	u32 seg_idx;
-	u32 rem_seg_len;
+	size_t rem_seg_len;
 };
 
 static inline void cnss_set_pci_priv(struct pci_dev *pci_dev, void *data)
