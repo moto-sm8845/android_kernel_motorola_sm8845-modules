@@ -107,6 +107,7 @@ struct mmi_pmic_info {
 #define MMI_VOTE_NUM_MAX 32
 struct mmi_vote {
 	const char *name;
+	spinlock_t lock;
 	int votes[MMI_VOTE_NUM_MAX];
 	const char *voters[MMI_VOTE_NUM_MAX];
 };

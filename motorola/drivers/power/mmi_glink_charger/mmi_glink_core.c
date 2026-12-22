@@ -103,6 +103,7 @@ static int mmi_vote(struct mmi_vote *vote, const char *voter,
 {
 	int i;
 	int empty = -EINVAL;
+	unsigned long flags;
 	struct mmi_glink_chip *chip = this_chip;
 
 	if (!chip) {
@@ -115,6 +116,7 @@ static int mmi_vote(struct mmi_vote *vote, const char *voter,
 		return -EINVAL;
 	}
 
+	spin_lock_irqsave(&vote->lock, flags);
 	for (i = 0; i < MMI_VOTE_NUM_MAX; i++) {
 		if (vote->voters[i] &&
 		    !strcmp(vote->voters[i], voter)) {
@@ -134,8 +136,10 @@ static int mmi_vote(struct mmi_vote *vote, const char *voter,
 		}
 	} else {
 		if (!enabled) {
+			spin_unlock_irqrestore(&vote->lock, flags);
 			return 0;
 		} else if (empty < 0) {
+			spin_unlock_irqrestore(&vote->lock, flags);
 			mmi_err(this_chip, "No entry found\n");
 			return -ENOENT;
 		} else {
@@ -143,6 +147,7 @@ static int mmi_vote(struct mmi_vote *vote, const char *voter,
 			vote->votes[empty] = value;
 		}
 	}
+	spin_unlock_irqrestore(&vote->lock, flags);
 
 	mmi_info(chip, "%s:%s voter: en:%d, val:%d\n",
 			vote->name, voter, enabled, value);
@@ -155,7 +160,9 @@ static int mmi_get_effective_voter(struct mmi_vote *vote)
 	int i;
 	int win_voter = -EINVAL;
 	int win_vote = INT_MAX;
+	unsigned long flags;
 
+	spin_lock_irqsave(&vote->lock, flags);
 	for (i = 0; i < MMI_VOTE_NUM_MAX; i++) {
 		if (vote->voters[i] &&
 		    vote->votes[i] < win_vote) {
@@ -163,6 +170,7 @@ static int mmi_get_effective_voter(struct mmi_vote *vote)
 			win_vote = vote->votes[i];
 		}
 	}
+	spin_unlock_irqrestore(&vote->lock, flags);
 
 	return win_voter;
 }
@@ -1727,6 +1735,8 @@ static int mmi_charger_probe(struct platform_device *pdev)
 	this_chip = chip;
 	mutex_init(&chip->charger_lock);
 	mutex_init(&chip->battery_lock);
+	spin_lock_init(&chip->suspend_charger_vote.lock);
+	spin_lock_init(&chip->disable_charging_vote.lock);
 	INIT_DELAYED_WORK(&chip->heartbeat_work, mmi_charger_heartbeat_work);
 	PM_WAKEUP_REGISTER(chip->dev, chip->mmi_hb_wake_source, "mmi_hb_wake");
 	alarm_init(&chip->heartbeat_alarm, ALARM_BOOTTIME,

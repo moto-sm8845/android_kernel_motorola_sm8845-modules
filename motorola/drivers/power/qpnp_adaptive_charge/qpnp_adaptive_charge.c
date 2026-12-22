@@ -47,11 +47,13 @@ static struct adap_chg_data {
 	bool	charging_suspended;
 	bool	charging_stopped;
 	struct delayed_work	reinit_work;
+	struct mutex	lock;
 } adap_chg_data;
 
 int upper_limit = -1;
 int lower_limit = -1;
 int blocking = 0;
+int charging_enabled = 1;
 
 #define ADAPTIVE_CHARGING_VOTER	"ADAPTIVE_CHARGING_VOTER"
 
@@ -76,14 +78,24 @@ static int get_ps_int_prop(struct power_supply *psy, enum power_supply_property 
 /* Stop charging, no charging icon */
 static void suspend_charging(bool on)
 {
+	int rc;
+
 	if(!adap_chg_data.charging_suspended && on) {
-		mmi_vote_charger_suspend(ADAPTIVE_CHARGING_VOTER, on);
+		rc = mmi_vote_charger_suspend(ADAPTIVE_CHARGING_VOTER, on);
+		if (rc) {
+			pr_err("Failed to suspend charging rc = %d\n", rc);
+			return;
+		}
 		adap_chg_data.charging_suspended = true;
 		pr_info("Set suspended on\n");
 	}
 
 	if(adap_chg_data.charging_suspended && !on) {
-		mmi_vote_charger_suspend(ADAPTIVE_CHARGING_VOTER, on);
+		rc = mmi_vote_charger_suspend(ADAPTIVE_CHARGING_VOTER, on);
+		if (rc) {
+			pr_err("Failed to resume charging rc = %d\n", rc);
+			return;
+		}
 		adap_chg_data.charging_suspended = false;
 		pr_info("Set suspended off");
 	}
@@ -92,14 +104,24 @@ static void suspend_charging(bool on)
 /* Limit charging to 0 mA, but keep charging icon, mimic what happens in charge_full state */
 static void stop_charging(bool on)
 {
+	int rc;
+
 	if(!adap_chg_data.charging_stopped && on) {
-		mmi_vote_charging_disable(ADAPTIVE_CHARGING_VOTER, on);
+		rc = mmi_vote_charging_disable(ADAPTIVE_CHARGING_VOTER, on);
+		if (rc) {
+			pr_err("Failed to stop charging rc = %d\n", rc);
+			return;
+		}
 		adap_chg_data.charging_stopped = true;
 		pr_info("Set stop charging on\n");
 	}
 
 	if(adap_chg_data.charging_stopped && !on) {
-		mmi_vote_charging_disable(ADAPTIVE_CHARGING_VOTER, on);
+		rc = mmi_vote_charging_disable(ADAPTIVE_CHARGING_VOTER, on);
+		if (rc) {
+			pr_err("Failed to resume charging rc = %d\n", rc);
+			return;
+		}
 		adap_chg_data.charging_stopped = false;
 		pr_info("Set stop charging off\n");
 	}
@@ -114,8 +136,14 @@ static void update(struct adap_chg_data *data)
 		return;
 	}
 
-	pr_info("Batt cap is %d, upper limit is %d, lower limit is %d\n",
-		data->batt_capacity, upper_limit, lower_limit);
+	pr_info("Batt cap is %d, upper limit is %d, lower limit is %d, charging_enabled is %d\n",
+		data->batt_capacity, upper_limit, lower_limit, charging_enabled);
+
+	if (!charging_enabled) {
+		suspend_charging(false);
+		stop_charging(true);
+		return;
+	}
 
 	if (upper_limit != -1) {
 		/* If no lower limit is defined, we are in Auto Mode */
@@ -152,15 +180,18 @@ static void update_work(struct work_struct *w)
 	struct adap_chg_data *data = container_of(w, struct adap_chg_data, update);
 	int batt_capacity;
 
+	mutex_lock(&data->lock);
 	batt_capacity = get_ps_int_prop(data->batt_psy,
 		POWER_SUPPLY_PROP_CAPACITY);
 	if (batt_capacity < 0) {
 		pr_err("Failed to get battery capacity\n");
+		mutex_unlock(&data->lock);
 		return;
 	}
 
 	if (batt_capacity != data->batt_capacity)
 		update(data);
+	mutex_unlock(&data->lock);
 }
 
 static int set_upper_limit(const char *val, const struct kernel_param *kp)
@@ -168,13 +199,15 @@ static int set_upper_limit(const char *val, const struct kernel_param *kp)
 	int rc;
 	long new_limit;
 
-	if (!adap_chg_data.init_success)
-		return -ENODEV;
-
 	rc = kstrtol(val, 0, &new_limit);
 	if (rc)
 		return rc;
 
+	mutex_lock(&adap_chg_data.lock);
+	if (!adap_chg_data.init_success) {
+		mutex_unlock(&adap_chg_data.lock);
+		return -ENODEV;
+	}
 	/* If both lower is off then turn it off */
 	if (lower_limit == -1 && new_limit == -1)
 		upper_limit = new_limit;
@@ -187,6 +220,7 @@ static int set_upper_limit(const char *val, const struct kernel_param *kp)
 
 	pr_info("set upper limit to %d", upper_limit);
 	update(&adap_chg_data);
+	mutex_unlock(&adap_chg_data.lock);
 
 	return 0;
 }
@@ -196,13 +230,15 @@ static int set_lower_limit(const char *val, const struct kernel_param *kp)
 	int rc;
 	long new_limit;
 
-	if (!adap_chg_data.init_success)
-		return -ENODEV;
-
 	rc = kstrtol(val, 0, &new_limit);
 	if (rc)
 		return rc;
 
+	mutex_lock(&adap_chg_data.lock);
+	if (!adap_chg_data.init_success) {
+		mutex_unlock(&adap_chg_data.lock);
+		return -ENODEV;
+	}
 	if (new_limit >= -1 && new_limit < upper_limit)
 		lower_limit = new_limit;
 	else
@@ -210,8 +246,42 @@ static int set_lower_limit(const char *val, const struct kernel_param *kp)
 
 	pr_info("set lower limit to %d", lower_limit);
 	update(&adap_chg_data);
+	mutex_unlock(&adap_chg_data.lock);
 
 	return 0;
+}
+
+static int set_charging_enabled(const char *val, const struct kernel_param *kp)
+{
+	int rc;
+	bool enable;
+
+	rc = kstrtobool(val, &enable);
+	if (rc)
+		return rc;
+
+	mutex_lock(&adap_chg_data.lock);
+	if (!adap_chg_data.init_success) {
+		mutex_unlock(&adap_chg_data.lock);
+		return -ENODEV;
+	}
+	charging_enabled = enable ? 1 : 0;
+	pr_info("set charging_enabled to %d\n", charging_enabled);
+	update(&adap_chg_data);
+	mutex_unlock(&adap_chg_data.lock);
+
+	return 0;
+}
+
+static int get_charging_enabled(char *buffer, const struct kernel_param *kp)
+{
+	int enabled;
+
+	mutex_lock(&adap_chg_data.lock);
+	enabled = charging_enabled;
+	mutex_unlock(&adap_chg_data.lock);
+
+	return scnprintf(buffer, PAGE_SIZE, "%d\n", enabled);
 }
 
 static int set_blocking(const char *val, const struct kernel_param *kp)
@@ -224,6 +294,7 @@ static int get_blocking(char *buffer, const struct kernel_param *kp)
 	bool dc_connected = false;
 	bool usb_connected = false;
 
+	mutex_lock(&adap_chg_data.lock);
 	if (adap_chg_data.init_success) {
 		usb_connected = (get_ps_int_prop(adap_chg_data.usb_psy,
 			POWER_SUPPLY_PROP_ONLINE) > 0 ? true : false);
@@ -234,6 +305,7 @@ static int get_blocking(char *buffer, const struct kernel_param *kp)
 			(dc_connected || usb_connected));
 	} else
 		blocking = 0;
+	mutex_unlock(&adap_chg_data.lock);
 
 	return scnprintf(buffer, PAGE_SIZE, "%d", blocking);
 }
@@ -272,6 +344,12 @@ static struct kernel_param_ops blocking_ops =
 	.get = &get_blocking,
 };
 
+static struct kernel_param_ops charging_enabled_ops =
+{
+	.set = &set_charging_enabled,
+	.get = &get_charging_enabled,
+};
+
 module_param_cb(upper_limit,
     &upper_limit_ops,
     &upper_limit,
@@ -290,16 +368,42 @@ module_param_cb(blocking,
     S_IRUGO
 );
 
+module_param_cb(charging_enabled,
+    &charging_enabled_ops,
+    &charging_enabled,
+    S_IRUGO | S_IWUSR
+);
+
 #define ADAP_INIT_SUCCESS 0
 #define ADAP_INIT_FAILED 1
 #define ADAP_INIT_RERUN 2
+
+static void qpnp_adap_chg_put_psys(void)
+{
+	if (adap_chg_data.batt_psy) {
+		power_supply_put(adap_chg_data.batt_psy);
+		adap_chg_data.batt_psy = NULL;
+	}
+	if (adap_chg_data.usb_psy) {
+		power_supply_put(adap_chg_data.usb_psy);
+		adap_chg_data.usb_psy = NULL;
+	}
+	if (adap_chg_data.dc_psy) {
+		power_supply_put(adap_chg_data.dc_psy);
+		adap_chg_data.dc_psy = NULL;
+	}
+}
+
 static int qpnp_adap_chg_init_work(void)
 {
+	mutex_lock(&adap_chg_data.lock);
 	upper_limit = -1;
 	lower_limit = -1;
+	charging_enabled = 1;
 	adap_chg_data.init_success = false;
 	adap_chg_data.charging_suspended = false;
 	adap_chg_data.charging_stopped = false;
+	mutex_unlock(&adap_chg_data.lock);
 
 	adap_chg_data.batt_psy = power_supply_get_by_name("battery");
 	if (!adap_chg_data.batt_psy) {
@@ -336,8 +440,10 @@ static int qpnp_adap_chg_init_work(void)
 	adap_chg_data.init_success = true;
 	return ADAP_INIT_SUCCESS;
 fail:
+	qpnp_adap_chg_put_psys();
 	return ADAP_INIT_FAILED;
 psy_fail:
+	qpnp_adap_chg_put_psys();
 	return ADAP_INIT_RERUN;
 
 }
@@ -358,26 +464,36 @@ static int __init qpnp_adap_chg_init(void)
 {
 	int ret = ADAP_INIT_FAILED;
 
+	mutex_init(&adap_chg_data.lock);
+	INIT_DELAYED_WORK(&adap_chg_data.reinit_work, adap_reinit_work);
+
 	ret = qpnp_adap_chg_init_work();
 
 	if (ret == ADAP_INIT_RERUN) {
-		INIT_DELAYED_WORK(&adap_chg_data.reinit_work, adap_reinit_work);
 		schedule_delayed_work(&adap_chg_data.reinit_work,
 					      msecs_to_jiffies(5000));
 		return ADAP_INIT_SUCCESS;
-	} else
-		return ret;
+	} else if (ret != ADAP_INIT_SUCCESS) {
+		return -ENODEV;
+	}
+	return 0;
 }
 
 static void qpnp_adap_chg_exit(void)
 {
-	if(adap_chg_data.init_success) {
-		cancel_work_sync(&adap_chg_data.update);
+	if (adap_chg_data.init_success)
 		power_supply_unreg_notifier(&adap_chg_data.ps_notif);
-	}
 
+	cancel_delayed_work_sync(&adap_chg_data.reinit_work);
+	cancel_work_sync(&adap_chg_data.update);
+
+	mutex_lock(&adap_chg_data.lock);
 	stop_charging(false);
 	suspend_charging(false);
+	adap_chg_data.init_success = false;
+	mutex_unlock(&adap_chg_data.lock);
+
+	qpnp_adap_chg_put_psys();
 }
 
 module_init(qpnp_adap_chg_init);
