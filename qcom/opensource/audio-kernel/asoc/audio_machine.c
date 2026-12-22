@@ -1946,6 +1946,18 @@ err_hs_detect:
 
 #if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)
 extern int tfa98xx_get_probe_status(void);
+
+static int tfa98xx_probe_status(void)
+{
+	int (*probe_status)(void) = symbol_get(tfa98xx_get_probe_status);
+	int ret;
+
+	if (!probe_status)
+		return 0;
+	ret = probe_status();
+	symbol_put(tfa98xx_get_probe_status);
+	return ret;
+}
 #endif
 
 #if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S) || IS_ENABLED(CONFIG_SND_SOC_AW882XX_SEN_MI2S)
@@ -2056,7 +2068,7 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int w
 			dev_info(dev, "%s:read custom-tfa98xx-probe-status:rc=%d,val=%d",
 				__func__, rc, val);
 			if (!rc && (val == 1)) {
-				if (tfa98xx_get_probe_status() != 0) {
+				if (tfa98xx_probe_status() != 0) {
 					dev_err(dev, "skip mi2s register as tfa98xx probe fail\n");
 					goto skip_i2s;
 				}
