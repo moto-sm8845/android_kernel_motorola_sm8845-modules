@@ -50,6 +50,8 @@ MODULE_PARM_DESC(max_ra_pages, "Max read ahead pages");
 static void __nocfi tune_mmap_readaround(void *p, unsigned int ra_pages, pgoff_t pgoff,
 		pgoff_t *start, unsigned int *size, unsigned int *async_size)
 {
+	if (max_ra_pages <= 0)
+		return;
 	*start = max_t(long, 0, pgoff - max_ra_pages / 2);
 	*size = max_ra_pages;
 	*async_size = max_ra_pages / 4;
@@ -179,10 +181,15 @@ static int __nocfi __init moto_mmap_fault_init(void)
 	ret = register_trace_android_vh_filemap_fault_get_page(filemap_fault_get_page, NULL) ?:
 		register_trace_android_vh_filemap_fault_cache_page(filemap_fault_cache_page, NULL);
 #endif
-	if (ret != 0)
+	if (ret != 0) {
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0))
+		unregister_trace_android_vh_throttle_direct_reclaim_bypass(throttle_direct_reclaim_bypass, NULL);
+#endif
+		unregister_trace_android_vh_adjust_alloc_flags(adjust_alloc_flags, NULL);
+		tracepoint_synchronize_unregister();
 		return -ENXIO;
-	else
-		return 0;
+	}
+	return 0;
 }
 static void __nocfi __exit moto_mmap_fault_exit(void)
 {
