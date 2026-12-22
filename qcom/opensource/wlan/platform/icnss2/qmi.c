@@ -106,7 +106,6 @@ void icnss_ignore_fw_timeout(bool ignore) { }
 static char device_ptr[MOTO_STRING_LEN] = {0};
 static char radio_ptr[MOTO_STRING_LEN] = {0};
 static char sku_ptr[MOTO_STRING_LEN] = {0};
-static char *bootargs_str;
 
 typedef struct {
     char* sku;
@@ -133,11 +132,14 @@ static moto_product products_list[] = {
 };
 
 
-static int cnss_get_bootarg_dt(char *key, char **value, char *prop, char *spl_flag)
+static int cnss_get_bootarg_dt(char *key, char *out, size_t out_len,
+			       char *prop, char *spl_flag)
 {
 	const char *bootargs_tmp = NULL;
+	char *buf = NULL;
 	char *idx = NULL;
 	char *kvpair = NULL;
+	char *value = NULL;
 	int err = 1;
 	struct device_node *n = of_find_node_by_path("/chosen");
 	size_t bootargs_tmp_len = 0;
@@ -149,27 +151,25 @@ static int cnss_get_bootarg_dt(char *key, char **value, char *prop, char *spl_fl
 		goto putnode;
 
 	bootargs_tmp_len = strlen(bootargs_tmp);
-	if (!bootargs_str) {
-		/* The following operations need a non-const
-		 * version of bootargs
-		 */
-		bootargs_str = kzalloc(bootargs_tmp_len + 1, GFP_KERNEL);
-		if (!bootargs_str)
-			goto putnode;
-	}
-	strscpy(bootargs_str, bootargs_tmp, bootargs_tmp_len + 1);
+	buf = kzalloc(bootargs_tmp_len + 1, GFP_KERNEL);
+	if (!buf)
+		goto putnode;
+	strscpy(buf, bootargs_tmp, bootargs_tmp_len + 1);
 
-	idx = strnstr(bootargs_str, key, strlen(bootargs_str));
+	idx = strnstr(buf, key, strlen(buf));
 	if (idx) {
 		kvpair = strsep(&idx, " ");
 		if (kvpair)
 			if (strsep(&kvpair, "=")) {
-				*value = strsep(&kvpair, spl_flag);
-				if (*value)
+				value = strsep(&kvpair, spl_flag);
+				if (value && out && out_len) {
+					strscpy(out, value, out_len);
 					err = 0;
+				}
 			}
 	}
 
+	kfree(buf);
 putnode:
 	of_node_put(n);
 err:
@@ -191,31 +191,27 @@ static int num_of_products(moto_product *list)
 
 static int get_moto_device(void)
 {
-	char *bootdevice = NULL;
 	int rc = 0;
-	rc = cnss_get_bootarg_dt("androidboot.device=", &bootdevice, "mmi,bootconfig", "\n");
-	if (rc || !bootdevice){
+	rc = cnss_get_bootarg_dt("androidboot.device=", device_ptr,
+				 sizeof(device_ptr), "mmi,bootconfig", "\n");
+	if (rc) {
 		icnss_pr_err("device string is error");
 		return -ENOMEM;
-	}else{
-		strscpy(device_ptr, bootdevice,MOTO_STRING_LEN);
-		return 0;
 	}
+	return 0;
 }
 
 static int get_moto_sku(void)
 {
-	char *sku_val = NULL;
 	int rc = 0;
 
-	rc = cnss_get_bootarg_dt("androidboot.hardware.sku=", &sku_val, "mmi,bootconfig", "\n");
-	if (rc || !sku_val) {
+	rc = cnss_get_bootarg_dt("androidboot.hardware.sku=", sku_ptr,
+				 sizeof(sku_ptr), "mmi,bootconfig", "\n");
+	if (rc) {
 		icnss_pr_err("get hardware.sku string failed");
 		return -ENOMEM;
-	}else{
-		strscpy(sku_ptr, sku_val, MOTO_STRING_LEN);
-		return 0;
 	}
+	return 0;
 }
 
 static int find_radio_by_sku(char* sku_val)
@@ -223,7 +219,7 @@ static int find_radio_by_sku(char* sku_val)
 	int i = 0;
 
 	while(moto_sku_radio_map_list[i].sku != NULL) {
-		if (!strncmp(moto_sku_radio_map_list[i].sku, sku_val, strlen(sku_val))) {
+		if (sku_val[0] && !strcmp(moto_sku_radio_map_list[i].sku, sku_val)) {
 			strscpy(radio_ptr, moto_sku_radio_map_list[i].hw_radio, sizeof(radio_ptr) - 1);
 			return 0;
 		} else {
@@ -242,33 +238,31 @@ static int find_radio_by_sku(char* sku_val)
 
 static int get_moto_radio(void)
 {
-	char *radiodevice = NULL;
 	int rc = 0;
 	if (!get_moto_sku()) {
-		if (find_radio_by_sku(sku_ptr) == 0)
-		{
+		if (find_radio_by_sku(sku_ptr) == 0) {
 			icnss_pr_dbg("get radio by sku:%s", radio_ptr);
 			return 0;
 		} else {
 			icnss_pr_dbg("sku&radio not listed!");
 		}
 	}
-	rc = cnss_get_bootarg_dt("androidboot.radio=", &radiodevice, "mmi,bootconfig", "\n");
-	if (rc || !radiodevice){
+	rc = cnss_get_bootarg_dt("androidboot.radio=", radio_ptr,
+				 sizeof(radio_ptr), "mmi,bootconfig", "\n");
+	if (rc) {
 		icnss_pr_err("radio string is error");
 		return -ENOMEM;
-	}else{
-		strscpy(radio_ptr, radiodevice,MOTO_STRING_LEN);
-		return 0;
 	}
+	return 0;
 }
 
 static int selectFileNameByProduct(char *filename)
 {
 	int i, num, ret = 0;
-	if(get_moto_radio() != 0 || get_moto_device() != 0){
-		icnss_pr_err("device or radio not present ");
-	}
+	if (get_moto_radio() != 0)
+		icnss_pr_err("radio not present");
+	if (get_moto_device() != 0)
+		icnss_pr_err("device not present");
 
 	num = num_of_products(products_list);
 	for (i = 0; i < num; i++) {
@@ -276,7 +270,7 @@ static int selectFileNameByProduct(char *filename)
 			if(strncmp(radio_ptr, (products_list+i)->hw_radio, strlen((products_list+i)->hw_radio)) == 0 ||
 				strncmp((products_list+i)->hw_radio, "all", strlen((products_list+i)->hw_radio)) == 0) {
 				/* Found moto bdwlan */
-				sprintf(filename, "%s.%s.%s", ELF_BDF_FILE_NAME,
+				snprintf(filename, ICNSS_MAX_FILE_NAME, "%s.%s.%s", ELF_BDF_FILE_NAME,
 					(products_list+i)->hw_device, (products_list+i)->nv_name);
 				ret = 1;
 				break;

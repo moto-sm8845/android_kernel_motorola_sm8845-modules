@@ -104,7 +104,7 @@ def _define_modules_for_target_variant(target, variant):
     if target != "sa510m" and target != "sa510m.1g":
         kernel_build = soc_label("{}_base_kernel".format(tv))
     else:
-        kernel_build = "//msm-kernel:{}".format(tv)
+        kernel_build = soc_label("{}".format(tv))
 
     cnss2_enabled = 0
     plat_ipc_qmi_svc_enabled = 0
@@ -118,9 +118,9 @@ def _define_modules_for_target_variant(target, variant):
         icnss2_enabled = 1
 
     if target != "sa510m" and target != "sa510m.1g":
-        kernel_header = "//msm-kernel:all_headers"
+        kernel_header = soc_label("all_headers")
     else:
-        kernel_header = "//msm-kernel:all_headers_arm"
+        kernel_header = soc_label("all_headers_arm")
 
     if cnss2_enabled:
         module = "cnss2"
