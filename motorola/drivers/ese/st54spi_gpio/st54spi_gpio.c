@@ -249,8 +249,8 @@ static int st54spi_gpio_probe(struct platform_device *pdev)
 #ifdef ESE_CONF_GPIO_PROBE_REMOVE
 fail_gpiod_request:
 	gpio_free(st54spi_gpio_dev->gpiod_reset);
-#endif
 fail_gpiod_get:
+#endif
 	device_destroy(st54spi_gpio_dev->class, st54spi_gpio_dev->st54spi_gpio_dev_t);
 fail_device_create:
 	cdev_del(&st54spi_gpio_dev->c_dev);
