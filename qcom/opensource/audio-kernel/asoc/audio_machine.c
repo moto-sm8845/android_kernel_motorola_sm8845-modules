@@ -1379,51 +1379,6 @@ static struct snd_soc_dai_link msm_mi2s_dai_links[] = {
 		.ignore_suspend = 1,
 		SND_SOC_DAILINK_REG(quin_mi2s_tx),
 	},
-#if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)
-        {
-                .name = LPASS_BE_SEN_MI2S_RX,
-                .stream_name = LPASS_BE_SEN_MI2S_RX,
-                .playback_only = 1,
-                .trigger = {SND_SOC_DPCM_TRIGGER_POST,
-                        SND_SOC_DPCM_TRIGGER_POST},
-                .ops = &msm_common_be_ops,
-                .ignore_suspend = 1,
-                .ignore_pmdown_time = 1,
-                SND_SOC_DAILINK_REG(sen_mi2s_rx_tfa98xx),
-        },
-        {
-                .name = LPASS_BE_SEN_MI2S_TX,
-                .stream_name = LPASS_BE_SEN_MI2S_TX,
-                .capture_only = 1,
-                .trigger = {SND_SOC_DPCM_TRIGGER_POST,
-                        SND_SOC_DPCM_TRIGGER_POST},
-                .ops = &msm_common_be_ops,
-                .ignore_suspend = 1,
-                SND_SOC_DAILINK_REG(sen_mi2s_tx_tfa98xx),
-        },
-#elif IS_ENABLED(CONFIG_SND_SOC_AW882XX_SEN_MI2S)
-        {
-                .name = LPASS_BE_SEN_MI2S_RX,
-                .stream_name = LPASS_BE_SEN_MI2S_RX,
-                .playback_only = 1,
-                .trigger = {SND_SOC_DPCM_TRIGGER_POST,
-                        SND_SOC_DPCM_TRIGGER_POST},
-                .ops = &msm_common_be_ops,
-                .ignore_suspend = 1,
-                .ignore_pmdown_time = 1,
-                SND_SOC_DAILINK_REG(sen_mi2s_rx_aw882xx),
-        },
-        {
-                .name = LPASS_BE_SEN_MI2S_TX,
-                .stream_name = LPASS_BE_SEN_MI2S_TX,
-                .capture_only = 1,
-                .trigger = {SND_SOC_DPCM_TRIGGER_POST,
-                        SND_SOC_DPCM_TRIGGER_POST},
-                .ops = &msm_common_be_ops,
-                .ignore_suspend = 1,
-                SND_SOC_DAILINK_REG(sen_mi2s_tx_aw882xx),
-        },
-#else
 	{
 		.name = LPASS_BE_SEN_MI2S_RX,
 		.stream_name = LPASS_BE_SEN_MI2S_RX,
@@ -1445,7 +1400,6 @@ static struct snd_soc_dai_link msm_mi2s_dai_links[] = {
 		.ignore_suspend = 1,
 		SND_SOC_DAILINK_REG(sen_mi2s_tx),
 	},
-#endif
 	{
 		.name = LPASS_BE_SEP_MI2S_RX,
 		.stream_name = LPASS_BE_SEP_MI2S_RX,
@@ -1468,6 +1422,58 @@ static struct snd_soc_dai_link msm_mi2s_dai_links[] = {
 		SND_SOC_DAILINK_REG(sep_mi2s_tx),
 	},
 };
+
+#if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)
+static const struct snd_soc_dai_link msm_sen_mi2s_tfa98xx_dai_links[] = {
+	{
+		.name = LPASS_BE_SEN_MI2S_RX,
+		.stream_name = LPASS_BE_SEN_MI2S_RX,
+		.playback_only = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST},
+		.ops = &msm_common_be_ops,
+		.ignore_suspend = 1,
+		.ignore_pmdown_time = 1,
+		SND_SOC_DAILINK_REG(sen_mi2s_rx_tfa98xx),
+	},
+	{
+		.name = LPASS_BE_SEN_MI2S_TX,
+		.stream_name = LPASS_BE_SEN_MI2S_TX,
+		.capture_only = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST},
+		.ops = &msm_common_be_ops,
+		.ignore_suspend = 1,
+		SND_SOC_DAILINK_REG(sen_mi2s_tx_tfa98xx),
+	},
+};
+#endif
+
+#if IS_ENABLED(CONFIG_SND_SOC_AW882XX_SEN_MI2S)
+static const struct snd_soc_dai_link msm_sen_mi2s_aw882xx_dai_links[] = {
+	{
+		.name = LPASS_BE_SEN_MI2S_RX,
+		.stream_name = LPASS_BE_SEN_MI2S_RX,
+		.playback_only = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST},
+		.ops = &msm_common_be_ops,
+		.ignore_suspend = 1,
+		.ignore_pmdown_time = 1,
+		SND_SOC_DAILINK_REG(sen_mi2s_rx_aw882xx),
+	},
+	{
+		.name = LPASS_BE_SEN_MI2S_TX,
+		.stream_name = LPASS_BE_SEN_MI2S_TX,
+		.capture_only = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			SND_SOC_DPCM_TRIGGER_POST},
+		.ops = &msm_common_be_ops,
+		.ignore_suspend = 1,
+		SND_SOC_DAILINK_REG(sen_mi2s_tx_aw882xx),
+	},
+};
+#endif
 
 static struct snd_soc_dai_link msm_tdm_dai_links[] = {
 	{
@@ -1942,6 +1948,21 @@ err_hs_detect:
 extern int tfa98xx_get_probe_status(void);
 #endif
 
+#if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S) || IS_ENABLED(CONFIG_SND_SOC_AW882XX_SEN_MI2S)
+static bool dt_has_asoc_codec_prefix(struct device_node *np, const char *prefix)
+{
+	struct property *prop;
+	const char *name;
+	size_t prefix_len = strlen(prefix);
+
+	of_property_for_each_string(np, "asoc-codec-names", prop, name) {
+		if (!strncmp(name, prefix, prefix_len))
+			return true;
+	}
+	return false;
+}
+#endif
+
 static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int wsa_max_devs)
 {
 	struct snd_soc_card *card = NULL;
@@ -1950,6 +1971,12 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int w
 	int rc = 0;
 	u32 val = 0;
 	const struct of_device_id *match;
+#if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)
+	bool use_tfa98xx = dt_has_asoc_codec_prefix(dev->of_node, "tfa98xx");
+#endif
+#if IS_ENABLED(CONFIG_SND_SOC_AW882XX_SEN_MI2S)
+	bool use_aw882xx = dt_has_asoc_codec_prefix(dev->of_node, "aw882xx");
+#endif
 
 	match = of_match_node(canoe_asoc_machine_of_match, dev->of_node);
 	if (!match) {
@@ -2023,14 +2050,16 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int w
 		total_links += ARRAY_SIZE(msm_common_be_dai_links);
 
 #if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)
-		rc = of_property_read_u32(dev->of_node,
-			"custom-tfa98xx-probe-status", &val);
-		dev_info(dev,"%s:read custom-tfa98xx-probe-status:rc=%d,val=%d",
-			__func__,rc,val);
-		if (!rc && (val == 1)) {
-			if (tfa98xx_get_probe_status() != 0) {
-				dev_err(dev, "skip mi2s register as tfa98xx probe fail\n");
-				goto skip_i2s;
+		if (use_tfa98xx) {
+			rc = of_property_read_u32(dev->of_node,
+				"custom-tfa98xx-probe-status", &val);
+			dev_info(dev, "%s:read custom-tfa98xx-probe-status:rc=%d,val=%d",
+				__func__, rc, val);
+			if (!rc && (val == 1)) {
+				if (tfa98xx_get_probe_status() != 0) {
+					dev_err(dev, "skip mi2s register as tfa98xx probe fail\n");
+					goto skip_i2s;
+				}
 			}
 		}
 #endif
@@ -2038,10 +2067,38 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev, int w
 		rc = of_property_read_u32(dev->of_node,
 				"qcom,mi2s-audio-intf", &val);
 		if (!rc && val) {
+			int mi2s_start = total_links;
+
 			memcpy(msm_canoe_dai_links + total_links,
 					msm_mi2s_dai_links,
 					sizeof(msm_mi2s_dai_links));
 			total_links += ARRAY_SIZE(msm_mi2s_dai_links);
+
+#if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S) || IS_ENABLED(CONFIG_SND_SOC_AW882XX_SEN_MI2S)
+			{
+				const struct snd_soc_dai_link *sen_override = NULL;
+				int i;
+
+#if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)
+				if (use_tfa98xx)
+					sen_override = msm_sen_mi2s_tfa98xx_dai_links;
+#endif
+#if IS_ENABLED(CONFIG_SND_SOC_AW882XX_SEN_MI2S)
+				if (!sen_override && use_aw882xx)
+					sen_override = msm_sen_mi2s_aw882xx_dai_links;
+#endif
+				if (sen_override) {
+					for (i = mi2s_start; i < total_links; i++) {
+						if (!strcmp(msm_canoe_dai_links[i].name,
+							    LPASS_BE_SEN_MI2S_RX))
+							msm_canoe_dai_links[i] = sen_override[0];
+						else if (!strcmp(msm_canoe_dai_links[i].name,
+								 LPASS_BE_SEN_MI2S_TX))
+							msm_canoe_dai_links[i] = sen_override[1];
+					}
+				}
+			}
+#endif
 		}
 
 #if IS_ENABLED(CONFIG_SND_SOC_TFA98XX_SEN_MI2S)

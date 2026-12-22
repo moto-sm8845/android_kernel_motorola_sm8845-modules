@@ -30,6 +30,8 @@
 #include <linux/kthread.h>
 #include "config.h"
 #include "tfa98xx.h"
+
+#define TFA98XX_MAX_RPC_SIZE (64 * 1024)
 #include "tfa_dsp_fw.h"
 #include "tfa.h"
 
@@ -527,6 +529,8 @@ static ssize_t tfa98xx_dbgfs_rpc_send(struct file *file,
 
 	if (count == 0)
 		return 0;
+	if (count > TFA98XX_MAX_RPC_SIZE)
+		return -EINVAL;
 
 	/* msg_file.name is not used */
 	msg_file = kmalloc(count + sizeof(TfaFileDsc_t), GFP_KERNEL);
@@ -536,8 +540,10 @@ static ssize_t tfa98xx_dbgfs_rpc_send(struct file *file,
 	}
 	msg_file->size = count;
 
-	if (copy_from_user(msg_file->data, user_buf, count))
+	if (copy_from_user(msg_file->data, user_buf, count)) {
+		kfree(msg_file);
 		return -EFAULT;
+	}
 
 	if (tfa98xx->tfa->is_probus_device) {
 		mutex_lock(&tfa98xx->dsp_lock);
@@ -555,7 +561,8 @@ static ssize_t tfa98xx_dbgfs_rpc_send(struct file *file,
 		usleep_range(2000, 3000);
 	} else {
 		mutex_lock(&tfa98xx->dsp_lock);
-		if ((msg_file->data[0] == 'M') && (msg_file->data[1] == 'G')) {
+		if ((msg_file->size >= 2) &&
+		    (msg_file->data[0] == 'M') && (msg_file->data[1] == 'G')) {
 			/* int vstep_idx, int vstep_msg_idx both 0 */
 			error = tfaContWriteFile(tfa98xx->tfa, msg_file, 0, 0);
 			if (error != Tfa98xx_Error_Ok) {
