@@ -69,6 +69,7 @@ static irqreturn_t st21nfc_dev_irq_handler(int irq, void *dev_id);
 
 struct st21nfc_platform {
 	struct mutex read_mutex;
+	struct mutex write_mutex;
 	struct i2c_client *client;
 	unsigned int irq_gpio;
 	unsigned int reset_gpio;
@@ -80,6 +81,7 @@ struct st21nfc_platform {
 static bool irqIsAttached;
 
 static bool device_open; /* Is device open? */
+static DEFINE_MUTEX(st21nfc_open_lock);
 
 #ifdef ST_NFC_HW_DETECT
 static int chipsettype = -1;
@@ -205,7 +207,7 @@ static void st21nfc_disable_irq(struct st21nfc_dev *st21nfc_dev)
 	unsigned long flags;
 
 	spin_lock_irqsave(&st21nfc_dev->irq_enabled_lock, flags);
-	if (st21nfc_dev->irq_enabled) {
+	if (st21nfc_dev->irq_enabled && irqIsAttached) {
 		pr_debug("IRQ %d\n",
 		 st21nfc_dev->platform_data.client->irq);
 		disable_irq_nosync(st21nfc_dev->platform_data.client->irq);
@@ -219,7 +221,7 @@ static void st21nfc_enable_irq(struct st21nfc_dev *st21nfc_dev)
 	unsigned long flags;
 
 	spin_lock_irqsave(&st21nfc_dev->irq_enabled_lock, flags);
-	if (!st21nfc_dev->irq_enabled) {
+	if (!st21nfc_dev->irq_enabled && irqIsAttached) {
 		st21nfc_dev->irq_enabled = true;
 		enable_irq(st21nfc_dev->platform_data.client->irq);
 
@@ -308,11 +310,13 @@ static ssize_t st21nfc_dev_write(struct file *filp, const char __user *buf,
 	if (count > MAX_BUFFER_SIZE)
 		count = MAX_BUFFER_SIZE;
 
+	mutex_lock(&st21nfc_dev->platform_data.write_mutex);
 	tmp = st21nfc_dev->write_buf;
 	memset(tmp, 0x00, count);
 
 	if (copy_from_user(tmp, buf, count)) {
 		pr_err("failed to copy from user space\n");
+		mutex_unlock(&st21nfc_dev->platform_data.write_mutex);
 		return -EFAULT;
 	}
 
@@ -326,6 +330,7 @@ static ssize_t st21nfc_dev_write(struct file *filp, const char __user *buf,
 			} else if (ret == count)
 					break;
 	}
+	mutex_unlock(&st21nfc_dev->platform_data.write_mutex);
 	if (ret != count) {
 		pr_err("i2c_master_send returned %d instead of %zu\n", ret, count);
 		ret = -EIO;
@@ -338,6 +343,7 @@ static int st21nfc_dev_open(struct inode *inode, struct file *filp)
 	int ret = 0;
 	struct st21nfc_dev *st21nfc_dev = NULL;
 
+	mutex_lock(&st21nfc_open_lock);
 	if (device_open) {
 		ret = -EBUSY;
 		pr_err("device already opened ret= %d\n", ret);
@@ -352,13 +358,16 @@ static int st21nfc_dev_open(struct inode *inode, struct file *filp)
 	pr_debug("st21nfc_dev ptr %p\n", st21nfc_dev);
 
 	}
+	mutex_unlock(&st21nfc_open_lock);
 	return ret;
 }
 
 
 static int st21nfc_release(struct inode *inode, struct file *file)
 {
+	mutex_lock(&st21nfc_open_lock);
 	device_open = false;
+	mutex_unlock(&st21nfc_open_lock);
 	pr_debug("device_open  = %d\n", device_open);
 
 	return 0;
@@ -728,6 +737,7 @@ static int st21nfc_probe(struct i2c_client *client,
 	int ret = 0;
 	struct st21nfc_platform_data *platform_data;
 	struct st21nfc_dev *st21nfc_dev;
+	bool irq_gpio_requested = false;
 
 #ifdef ST_NFC_HW_DETECT
 	int core_reset_ntf_start_point = 0;
@@ -840,6 +850,7 @@ static int st21nfc_probe(struct i2c_client *client,
 		ret = -ENODEV;
 		goto err_free_write_buffer;
 	}
+	irq_gpio_requested = true;
 
 	ret = gpio_direction_input(platform_data->irq_gpio);
 	if (ret) {
@@ -905,6 +916,7 @@ static int st21nfc_probe(struct i2c_client *client,
 	/* init mutex and queues */
 	init_waitqueue_head(&st21nfc_dev->read_wq);
 	mutex_init(&st21nfc_dev->platform_data.read_mutex);
+	mutex_init(&st21nfc_dev->platform_data.write_mutex);
 	spin_lock_init(&st21nfc_dev->irq_enabled_lock);
 	pr_debug("debug irq_gpio = %d, client-irq =  %d\n", platform_data->irq_gpio, client->irq);
 	st21nfc_dev->st21nfc_device.minor = MISC_DYNAMIC_MINOR;
@@ -1029,6 +1041,7 @@ err_request_irq_failed:
 	misc_deregister(&st21nfc_dev->st21nfc_device);
 err_misc_register:
 	mutex_destroy(&st21nfc_dev->platform_data.read_mutex);
+	mutex_destroy(&st21nfc_dev->platform_data.write_mutex);
 err_reset_gpio:
 	if (gpio_is_valid(platform_data->reset_gpio))
 		gpio_free(platform_data->reset_gpio);
@@ -1042,7 +1055,8 @@ err_free_read_buffer:
 err_free_dev:
 	kfree(st21nfc_dev);
 err_exit:
-	gpio_free(platform_data->irq_gpio);
+	if (irq_gpio_requested)
+		gpio_free(platform_data->irq_gpio);
 	if (platform_data->ena_gpio != 0)
 		gpio_free(platform_data->ena_gpio);
 	return ret;
@@ -1058,9 +1072,13 @@ static void st21nfc_remove(struct i2c_client *client)
 
 	st21nfc_dev = i2c_get_clientdata(client);
 	st_clock_deselect(st21nfc_dev);
-	free_irq(client->irq, st21nfc_dev);
+	if (irqIsAttached) {
+		free_irq(client->irq, st21nfc_dev);
+		irqIsAttached = false;
+	}
 	misc_deregister(&st21nfc_dev->st21nfc_device);
 	mutex_destroy(&st21nfc_dev->platform_data.read_mutex);
+	mutex_destroy(&st21nfc_dev->platform_data.write_mutex);
 	if (gpio_is_valid(st21nfc_dev->platform_data.reset_gpio))
 		gpio_free(st21nfc_dev->platform_data.reset_gpio);
 	if (gpio_is_valid(st21nfc_dev->platform_data.clkreq_gpio))

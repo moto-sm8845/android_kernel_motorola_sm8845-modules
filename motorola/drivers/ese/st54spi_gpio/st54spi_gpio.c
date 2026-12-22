@@ -53,6 +53,7 @@ struct st54spi_gpio_device {
 	struct spi_device *spi_dev;
 	/* GPIO for st54spi Reset pin (output) */
 	int gpiod_reset;
+	struct mutex lock;
 };
 
 /** @brief   IOCTL function  to be used to set or get data from upper layer.
@@ -112,10 +113,12 @@ static int st54spi_gpio_dev_open(struct inode *inode, struct file *pfile)
 		pr_err("%s ENODEV NULL\n", __func__);
 		return -ENODEV;
 	}
+	mutex_lock(&st54spi_gpio_dev->lock);
 #ifdef ESE_CONF_GPIO_OPEN_RELEASE
 	rc = gpio_request(st54spi_gpio_dev->gpiod_reset, "gpio-power_nreset");
 	if (rc < 0) {
 		pr_err("%s: request gpio failed: %d\n", __func__, rc);
+		mutex_unlock(&st54spi_gpio_dev->lock);
 		return -EFAULT;
 	}
 
@@ -123,11 +126,13 @@ static int st54spi_gpio_dev_open(struct inode *inode, struct file *pfile)
 	if (rc < 0) {
 		pr_err("%s: gpio cannot set the output %d\n", __func__, rc);
 		gpio_free(st54spi_gpio_dev->gpiod_reset);
+		mutex_unlock(&st54spi_gpio_dev->lock);
 		return -EFAULT;
 	}
 #endif
 
 	pfile->private_data = st54spi_gpio_dev;
+	mutex_unlock(&st54spi_gpio_dev->lock);
 	return 0;
 }
 
@@ -138,8 +143,10 @@ static int st54spi_gpio_dev_release(struct inode *inode, struct file *pfile)
 #ifdef ESE_CONF_GPIO_OPEN_RELEASE
 	struct st54spi_gpio_device *st54spi_gpio_dev = pfile->private_data;
 
+	mutex_lock(&st54spi_gpio_dev->lock);
 	if (gpio_is_valid(st54spi_gpio_dev->gpiod_reset))
 		gpio_free(st54spi_gpio_dev->gpiod_reset);
+	mutex_unlock(&st54spi_gpio_dev->lock);
 #endif
 	pr_info("%s: Device File Closed\n", __func__);
 	pfile->private_data = NULL;
@@ -175,11 +182,23 @@ static int st54spi_gpio_probe(struct platform_device *pdev)
 	if (!st54spi_gpio_dev)
 		return -ENOMEM;
 
+	mutex_init(&st54spi_gpio_dev->lock);
+
+	/* Setup gpio-power_nreset */
+	st54spi_gpio_dev->gpiod_reset = of_get_named_gpio(np, "gpio-power_nreset", 0);
+	if (!gpio_is_valid(st54spi_gpio_dev->gpiod_reset)) {
+		pr_err("%s : Unable to request gpio-power_nreset\n", __func__);
+		rc = -EFAULT;
+		goto fail_gpio;
+	}
+
+	platform_set_drvdata(pdev, st54spi_gpio_dev);
+
 	/* Create device node */
 	rc = alloc_chrdev_region(&st54spi_gpio_dev->st54spi_gpio_dev_t, 0, 1, "st54spi_gpio");
 	if (rc < 0) {
 		pr_err("%s: alloc_chrdev_region() failed\n", __func__);
-		return rc;
+		goto fail_alloc_chrdev;
 	}
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
@@ -209,14 +228,6 @@ static int st54spi_gpio_probe(struct platform_device *pdev)
 		goto fail_device_create;
 	}
 
-	/* Setup gpio-power_nreset */
-	st54spi_gpio_dev->gpiod_reset = of_get_named_gpio(np, "gpio-power_nreset", 0);
-	if (!gpio_is_valid(st54spi_gpio_dev->gpiod_reset)) {
-		pr_err("%s : Unable to request gpio-power_nreset\n", __func__);
-		rc = -EFAULT;
-		goto fail_gpiod_get;
-	}
-
 #ifdef ESE_CONF_GPIO_PROBE_REMOVE
 	rc = gpio_request(st54spi_gpio_dev->gpiod_reset, "gpio-power_nreset");
 	if (rc < 0) {
@@ -233,8 +244,6 @@ static int st54spi_gpio_probe(struct platform_device *pdev)
 	}
 #endif
 
-	platform_set_drvdata(pdev, st54spi_gpio_dev);
-
 	return 0;
 
 #ifdef ESE_CONF_GPIO_PROBE_REMOVE
@@ -249,6 +258,9 @@ fail_cdev_add:
 	class_destroy(st54spi_gpio_dev->class);
 fail_class_create:
 	unregister_chrdev_region(st54spi_gpio_dev->st54spi_gpio_dev_t, 1);
+fail_alloc_chrdev:
+	dev_set_drvdata(dev, NULL);
+fail_gpio:
 	devm_kfree(dev, st54spi_gpio_dev);
 
 	return rc;
@@ -267,13 +279,14 @@ static int st54spi_gpio_remove(struct platform_device *pdev)
 	pr_info("%s : enter", __func__);
 	st54spi_gpio_dev = platform_get_drvdata(pdev);
 	device_destroy(st54spi_gpio_dev->class, st54spi_gpio_dev->st54spi_gpio_dev_t);
-	unregister_chrdev_region(st54spi_gpio_dev->st54spi_gpio_dev_t, 1);
-	class_destroy(st54spi_gpio_dev->class);
 	cdev_del(&st54spi_gpio_dev->c_dev);
+	class_destroy(st54spi_gpio_dev->class);
+	unregister_chrdev_region(st54spi_gpio_dev->st54spi_gpio_dev_t, 1);
 #ifdef ESE_CONF_GPIO_PROBE_REMOVE
 	if (gpio_is_valid(st54spi_gpio_dev->gpiod_reset))
 		gpio_free(st54spi_gpio_dev->gpiod_reset);
 #endif
+	mutex_destroy(&st54spi_gpio_dev->lock);
 	dev_set_drvdata(dev, NULL);
 	devm_kfree(dev, st54spi_gpio_dev);
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0)

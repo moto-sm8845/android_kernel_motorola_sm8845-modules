@@ -81,6 +81,7 @@ QDF_STATUS hdd_update_mac_serial(struct hdd_context *hdd_ctx)
     char *buffer = NULL;
     char *bufferPtr = NULL;
     char *computedMac = NULL;
+    char *bootargs = NULL;
     const char *cmd_line = NULL;
     tSirMacAddr mac_addr;
 
@@ -106,7 +107,14 @@ QDF_STATUS hdd_update_mac_serial(struct hdd_context *hdd_ctx)
             qdf_status = QDF_STATUS_E_FAILURE;
             goto config_exit;
         } else {
-            buffer = strstr(cmd_line, DEVICE_SERIALNO_BOOTARG);
+            bootargs = qdf_mem_malloc(len + 1);
+            if (!bootargs) {
+                qdf_status = QDF_STATUS_E_NOMEM;
+                goto config_exit;
+            }
+            qdf_mem_copy(bootargs, cmd_line, len);
+            bootargs[len] = '\0';
+            buffer = strstr(bootargs, DEVICE_SERIALNO_BOOTARG);
             if (buffer == NULL) {
                 hdd_err("%s: " DEVICE_SERIALNO_BOOTARG" not present cmd line argc",
                                                                     __func__);
@@ -121,6 +129,11 @@ QDF_STATUS hdd_update_mac_serial(struct hdd_context *hdd_ctx)
                 }
             }
         }
+    }
+    if (serialnoLen == 0) {
+        hdd_err("%s: empty serialno in bootargs\n", __func__);
+        qdf_status = QDF_STATUS_E_FAILURE;
+        goto config_exit;
     }
     /*Data have been read from boot serial no     */
     /*Now generate random unique the 6 byte string */
@@ -138,6 +151,7 @@ QDF_STATUS hdd_update_mac_serial(struct hdd_context *hdd_ctx)
     sme_set_custom_mac_addr(mac_addr);
 config_exit:
     of_node_put(chosen_node);
+    qdf_mem_free(bootargs);
     qdf_mem_free(computedMac);
     return qdf_status;
 }
@@ -553,6 +567,7 @@ QDF_STATUS hdd_update_mac_config(struct hdd_context *hdd_ctx)
 	const char *cmd_line = NULL;
 	struct device_node *chosen_node = NULL;
 	char *buffer = NULL;
+	char *bootargs = NULL;
 	char value[BOOTCONFIG_MAX_LEN] = {0};
 
 	struct hdd_cfg_entry macTable[QDF_MAX_CONCURRENCY_PERSONA];
@@ -584,7 +599,14 @@ QDF_STATUS hdd_update_mac_config(struct hdd_context *hdd_ctx)
 				qdf_status = QDF_STATUS_E_FAILURE;
 				goto config_exit;
 			} else {
-				buffer = strstr(cmd_line, WIFI_MAC_BOOTARG);
+				bootargs = qdf_mem_malloc(len + 1);
+				if (!bootargs) {
+					qdf_status = QDF_STATUS_E_NOMEM;
+					goto config_exit;
+				}
+				qdf_mem_copy(bootargs, cmd_line, len);
+				bootargs[len] = '\0';
+				buffer = strstr(bootargs, WIFI_MAC_BOOTARG);
 				if (buffer == NULL) {
 					hdd_err(WIFI_MAC_BOOTARG " bootarg cmd line is null");
 					qdf_status = QDF_STATUS_E_FAILURE;
@@ -634,7 +656,11 @@ QDF_STATUS hdd_update_mac_config(struct hdd_context *hdd_ctx)
 	for (i = 0; i < intf; i++)
 		hdd_info("Mac address table from utag: [%s][%s]", macTable[i].name, macTable[i].value);
 
-	update_mac_from_string(hdd_ctx, &macTable[0], intf);
+	qdf_status = update_mac_from_string(hdd_ctx, &macTable[0], intf);
+	if (QDF_IS_STATUS_ERROR(qdf_status)) {
+		hdd_err("Failed to parse MAC address from utag/bootargs");
+		goto config_exit;
+	}
 	hdd_populate_random_mac_addr(hdd_ctx, QDF_MAX_CONCURRENCY_PERSONA - intf);
 	qdf_mem_copy(&customMacAddr, &hdd_ctx->provisioned_mac_addr[0].bytes[0],
 			sizeof(tSirMacAddr));
@@ -642,6 +668,7 @@ QDF_STATUS hdd_update_mac_config(struct hdd_context *hdd_ctx)
 
 config_exit:
 	of_node_put(chosen_node);
+	qdf_mem_free(bootargs);
 	return qdf_status;
 }
 
