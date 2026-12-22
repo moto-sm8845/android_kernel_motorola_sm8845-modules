@@ -94,14 +94,15 @@ static void android_vh_mutex_wait_start_handler(void *unused, struct mutex *lock
 		return;
 	}
 
+	rcu_read_lock();
 	owner_ts = __mutex_owner(lock);
 	if (!owner_ts) {
+		rcu_read_unlock();
 		cond_trace_printk(unlikely(is_debuggable(DEBUG_BASE)),
 				"mutex owner not found!!! =%d\n", current->pid);
 		return;
 	}
 
-	get_task_struct(owner_ts);
 	boost = lock_inherit_ux_type(owner_ts, current, "mutex_wait");
 
 	if (boost && (__mutex_owner(lock) != owner_ts)) {
@@ -109,7 +110,7 @@ static void android_vh_mutex_wait_start_handler(void *unused, struct mutex *lock
 			"mutex owner has been changed owner=%p(%p)\n", __mutex_owner(lock), owner_ts);
 		lock_clear_inherited_ux_type(owner_ts, "mutex_wait");
 	}
-	put_task_struct(owner_ts);
+	rcu_read_unlock();
 }
 
 void android_vh_mutex_unlock_slowpath_handler(void *unused, struct mutex *lock)

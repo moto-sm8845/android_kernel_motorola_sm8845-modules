@@ -342,6 +342,7 @@ static long goodix_thp_ioctl_spi_trans(struct goodix_thp_core *core_data, void _
         if (!rx_buf || !tx_buf) {
                 ts_err(ts_dev->dev, "buf request memory fail,trans_data.size = %d",
                         trans_data.size);
+                r = -ENOMEM;
                 goto exit;
         }
 
@@ -349,6 +350,7 @@ static long goodix_thp_ioctl_spi_trans(struct goodix_thp_core *core_data, void _
         r = copy_from_user(tx_buf, trans_data.tx, trans_data.size);
         if (r) {
                 ts_err(ts_dev->dev, "copy in buff fail");
+                r = -EFAULT;
                 goto exit;
         }
 
@@ -364,6 +366,7 @@ static long goodix_thp_ioctl_spi_trans(struct goodix_thp_core *core_data, void _
                 r = copy_to_user(trans_data.rx, rx_buf, trans_data.size);
                 if (r) {
                         ts_err(ts_dev->dev, "copy out buff fail");
+                        r = -EFAULT;
                         goto exit;
                 }
         }
@@ -533,32 +536,52 @@ static long goodix_thp_ioctl_multi_spi_trans(struct goodix_thp_core *core_data, 
                 return -EFAULT;
         }
 
+        if (multi_data.xfer_num == 0 || multi_data.xfer_num > GOODIX_THP_MAX_MULTI_XFERS) {
+                ts_info(dev->dev, "invalid xfer_num %u", multi_data.xfer_num);
+                return -EINVAL;
+        }
+
         xfer_data =  kzalloc(multi_data.xfer_num * sizeof(*xfer_data), GFP_KERNEL);
         if (!xfer_data) {
                 ts_info(dev->dev, "failed alloc memory for xfer_data");
+                r = -ENOMEM;
                 goto exit;
         }
 
         xfer =  kzalloc(multi_data.xfer_num * sizeof(*xfer), GFP_KERNEL);
         if (!xfer) {
                 ts_info(dev->dev, "failed alloc memory for xfer");
+                r = -ENOMEM;
                 goto exit;
         }
 
         if (copy_from_user(xfer_data, multi_data.xfer_data,
                 sizeof(struct thp_ioctl_spi_xfer_data) * multi_data.xfer_num)) {
                 ts_info(dev->dev, "failed copy from user for xfer_data");
+                r = -EFAULT;
                 goto exit;
         }
 
-        rx_buf = kzalloc(5120, GFP_KERNEL);
+        for (i = 0; i < multi_data.xfer_num; i++) {
+                if (xfer_data[i].len > GOODIX_THP_MULTI_SPI_BUF_SIZE - tmp_len) {
+                        ts_info(dev->dev, "xfer len out of range");
+                        r = -EINVAL;
+                        goto exit;
+                }
+                tmp_len += xfer_data[i].len;
+        }
+        tmp_len = 0;
+
+        rx_buf = kzalloc(GOODIX_THP_MULTI_SPI_BUF_SIZE, GFP_KERNEL);
         if (!rx_buf) {
                 ts_info(dev->dev, "failed alloc buffer for rx_buf");
+                r = -ENOMEM;
                 goto exit;
         }
-        tx_buf = kzalloc(5120, GFP_KERNEL);
+        tx_buf = kzalloc(GOODIX_THP_MULTI_SPI_BUF_SIZE, GFP_KERNEL);
         if (!tx_buf) {
                 ts_info(dev->dev, "failed alloc buffer for tx_buf");
+                r = -ENOMEM;
                 goto exit;
         }
 
@@ -569,6 +592,7 @@ static long goodix_thp_ioctl_multi_spi_trans(struct goodix_thp_core *core_data, 
                                 xfer_data[i].tx, xfer_data[i].len);
                         if (r) {
                                 ts_info(dev->dev, "failed copy from user:%d", r);
+                                r = -EFAULT;
                                 goto exit;
                         }
                 }
@@ -599,6 +623,11 @@ static long goodix_thp_ioctl_multi_spi_trans(struct goodix_thp_core *core_data, 
                         if (xfer_data[i].rx) {
                                 r = copy_to_user(xfer_data[i].rx, rx_buf + tmp_len,
                                         xfer_data[i].len);
+                                if (r) {
+                                        ts_info(dev->dev, "failed copy to user:%d", r);
+                                        r = -EFAULT;
+                                        goto exit;
+                                }
                                 tmp_len += xfer_data[i].len;
                         } else {
                                 tmp_len += xfer_data[i].len;
@@ -693,10 +722,16 @@ static long goodix_thp_ioctl_recv_tsc_msg(struct goodix_thp_core *core_data, uns
         case SVC_CMD_GAME_FILTER:
                 ts_info(ts_dev->dev, "recv game filter:%*ph", tsc_msg.len, tsc_msg.value);
                 break;
-        case SVC_CMD_UPDATE_VERSION:
-                memcpy(core_data->ts_dev->board_data.thp_ver, tsc_msg.value, tsc_msg.len);
-                ts_info(ts_dev->dev, "thp_ver:%s", tsc_msg.value);
+        case SVC_CMD_UPDATE_VERSION: {
+                size_t len = min_t(size_t, tsc_msg.len, sizeof(tsc_msg.value));
+                size_t ver_len = min_t(size_t, len,
+                        sizeof(core_data->ts_dev->board_data.thp_ver) - 1);
+
+                memcpy(core_data->ts_dev->board_data.thp_ver, tsc_msg.value, ver_len);
+                core_data->ts_dev->board_data.thp_ver[ver_len] = '\0';
+                ts_info(ts_dev->dev, "thp_ver:%s", core_data->ts_dev->board_data.thp_ver);
                 break;
+        }
         case SVC_CMD_HAL_INIT_FINISH:
                 ts_info(ts_dev->dev, "HAL has finished");
                 goodix_thp_esd_on(core_data, true);
@@ -878,7 +913,12 @@ static int goodix_thp_mmap(struct file *filp, struct vm_area_struct *vma)
         size_t size = vma->vm_end - vma->vm_start;
         struct page *page = NULL;
 
-        if (size > MMAP_BUFFER_SIZE) {
+        if (vma->vm_pgoff > (MMAP_BUFFER_SIZE >> PAGE_SHIFT)) {
+                ts_err(ts_dev->dev, "vm_pgoff[%lu] > mmap_pages[%d]",
+                        vma->vm_pgoff, (int)(MMAP_BUFFER_SIZE >> PAGE_SHIFT));
+                return -EINVAL;
+        }
+        if (size > MMAP_BUFFER_SIZE - (vma->vm_pgoff << PAGE_SHIFT)) {
                 ts_err(ts_dev->dev, "vm_size[%d] > mmap_size[%d]",
                         (int)size, MMAP_BUFFER_SIZE);
                 return -EINVAL;
@@ -3139,6 +3179,8 @@ static int goodix_thp_probe(struct platform_device *pdev)
                 return -ENOMEM;
 
         core_data->frame_mmap_list.buf = kmalloc(MMAP_BUFFER_SIZE, GFP_KERNEL);
+        if (!core_data->frame_mmap_list.buf)
+                return -ENOMEM;
         core_data->pdev = pdev;
         core_data->ts_dev = tdev;
         mutex_init(&core_data->frame_mutex);

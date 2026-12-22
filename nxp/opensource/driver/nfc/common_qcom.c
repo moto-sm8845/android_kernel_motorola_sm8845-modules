@@ -186,8 +186,13 @@ void nfc_bob1_set(struct nfc_dev *nfc_dev, unsigned char arg)
 
 	buf = nvmem_cell_read(nfc_dev->nvmem_nfc_bob1_cell, &len);
 	if (IS_ERR(buf)) {
-		pr_err("%s: Failed to read (nfc_bob1_cell = %d)\n",
-			__func__, buf[0]);
+		pr_err("%s: Failed to read (nfc_bob1_cell = %ld)\n",
+			__func__, PTR_ERR(buf));
+		return;
+	}
+	if (len < 1) {
+		pr_err("%s: Short read (nfc_bob1_cell len = %zu)\n",
+			__func__, len);
 		kfree(buf);
 		return;
 	}

@@ -493,12 +493,16 @@ int nfc_i2c_dev_remove(struct i2c_client *client)
 		pr_err("NxpDrv: %s: device doesn't exist anymore\n", __func__);
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
 		return -ENODEV;
+#else
+		return;
 #endif
 	}
 	if (nfc_dev->dev_ref_count > 0) {
 		pr_err("NxpDrv: %s: device already in use\n", __func__);
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
 		return -EBUSY;
+#else
+		return;
 #endif
 	}
 
