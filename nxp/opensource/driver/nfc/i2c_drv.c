@@ -44,6 +44,7 @@
 #include <linux/delay.h>
 #include <linux/uaccess.h>
 #include <linux/gpio.h>
+#include <linux/pinctrl/consumer.h>
 #ifdef CONFIG_COMPAT
 #include <linux/compat.h>
 #endif
@@ -126,10 +127,7 @@ int i2c_read(struct nfc_dev *nfc_dev, char *buf, size_t count, int timeout)
 	if (!gpio_get_value(nfc_gpio->irq)) {
 		while (1) {
 			ret = 0;
-			if (!i2c_dev->irq_enabled) {
-				i2c_dev->irq_enabled = true;
-				enable_irq(i2c_dev->client->irq);
-			}
+			i2c_enable_irq(nfc_dev);
 			if (!gpio_get_value(nfc_gpio->irq)) {
 				if (timeout) {
 					ret = wait_event_interruptible_timeout(
@@ -201,11 +199,24 @@ int i2c_read(struct nfc_dev *nfc_dev, char *buf, size_t count, int timeout)
 	 * NFC HAL process shouldn't receive this data as
 	 * command was sent by esepowermanager
 	 */
-	if (nfc_dev->cold_reset.rsp_pending && nfc_dev->cold_reset.cmd_buf
-		&& (buf[0] == PROP_NCI_RSP_GID)
-		&& (buf[1] == nfc_dev->cold_reset.cmd_buf[1])) {
+	{
+		unsigned long cr_flags;
+		bool is_cold_reset_rsp = false;
+
+		spin_lock_irqsave(&nfc_dev->cold_reset.lock, cr_flags);
+		if (nfc_dev->cold_reset.rsp_pending && nfc_dev->cold_reset.cmd_buf
+			&& (buf[0] == PROP_NCI_RSP_GID)
+			&& (buf[1] == nfc_dev->cold_reset.cmd_buf[1]))
+			is_cold_reset_rsp = true;
+		spin_unlock_irqrestore(&nfc_dev->cold_reset.lock, cr_flags);
+
+		if (!is_cold_reset_rsp)
+			goto not_cold_reset_rsp;
+
 		read_cold_reset_rsp(nfc_dev, buf);
+		spin_lock_irqsave(&nfc_dev->cold_reset.lock, cr_flags);
 		nfc_dev->cold_reset.rsp_pending = false;
+		spin_unlock_irqrestore(&nfc_dev->cold_reset.lock, cr_flags);
 		wake_up_interruptible(&nfc_dev->cold_reset.read_wq);
 		/*
 		 * NFC process doesn't know about cold reset command
@@ -214,6 +225,7 @@ int i2c_read(struct nfc_dev *nfc_dev, char *buf, size_t count, int timeout)
 		 */
 		return 0;
 	}
+not_cold_reset_rsp:
 
 err:
 	return ret;
@@ -396,6 +408,25 @@ int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	nfc_dev->nfc_enable_intr = i2c_enable_irq;
 	nfc_dev->nfc_disable_intr = i2c_disable_irq;
 
+	i2c_dev->pinctrl = devm_pinctrl_get(&client->dev);
+	if (IS_ERR(i2c_dev->pinctrl)) {
+		pr_warn("NxpDrv: %s: pinctrl not available: %ld\n", __func__,
+			PTR_ERR(i2c_dev->pinctrl));
+		i2c_dev->pinctrl = NULL;
+	} else {
+		i2c_dev->pinctrl_active =
+			pinctrl_lookup_state(i2c_dev->pinctrl, "nfc_active");
+		if (IS_ERR(i2c_dev->pinctrl_active))
+			i2c_dev->pinctrl_active = NULL;
+		i2c_dev->pinctrl_suspend =
+			pinctrl_lookup_state(i2c_dev->pinctrl, "nfc_suspend");
+		if (IS_ERR(i2c_dev->pinctrl_suspend))
+			i2c_dev->pinctrl_suspend = NULL;
+		if (i2c_dev->pinctrl_active)
+			pinctrl_select_state(i2c_dev->pinctrl,
+					     i2c_dev->pinctrl_active);
+	}
+
 	ret = configure_gpio(nfc_gpio->irq, GPIO_IRQ);
 	if (ret <= 0) {
 		pr_err("NxpDrv: %s: unable to request nfc irq gpio [%d]\n", __func__,
@@ -410,12 +441,6 @@ int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	mutex_init(&nfc_dev->write_mutex);
 	mutex_init(&nfc_dev->dev_ref_mutex);
 	spin_lock_init(&i2c_dev->irq_enabled_lock);
-	ret = nfc_misc_register(nfc_dev, &nfc_i2c_dev_fops, DEV_COUNT,
-				NFC_CHAR_DEV_NAME, CLASS_NAME);
-	if (ret) {
-		pr_err("NxpDrv: %s: nfc_misc_register failed\n", __func__);
-		goto err_mutex_destroy;
-	}
 	/* interrupt initializations */
 	pr_info("NxpDrv: %s: requesting IRQ %d\n", __func__, client->irq);
 	i2c_dev->irq_enabled = true;
@@ -423,7 +448,7 @@ int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)
 			  client->name, nfc_dev);
 	if (ret) {
 		pr_err("NxpDrv: %s: request_irq failed\n", __func__);
-		goto err_nfc_misc_unregister;
+		goto err_mutex_destroy;
 	}
 	i2c_disable_irq(nfc_dev);
 
@@ -433,42 +458,75 @@ int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)
 		goto err_ldo_config_failed;
 	}
 #ifdef NFC_SECURE_PERIPHERAL_ENABLED
-	if( nfc_dev->configs.CNSS_NFC_HW_SECURE_ENABLE == true) {
+	if (nfc_dev->configs.CNSS_NFC_HW_SECURE_ENABLE == true) {
 	    /*Check NFC Secure Zone status*/
-	    if(!nfc_hw_secure_check()) {
-		   nfc_post_init(nfc_dev);
+	    if (!nfc_hw_secure_check()) {
+		   ret = nfc_post_init(nfc_dev);
+		   if (ret) {
+			   pr_err("NxpDrv: %s: nfc_post_init failed %d\n", __func__, ret);
+			   goto err_post_init_failed;
+		   }
 		   nfc_dev->secure_zone = false;
 	    }
 	    else {
 		   nfc_dev->secure_zone = true;
             }
 	    pr_info("NxpDrv: %s:nfc secure_zone = %s", __func__, nfc_dev->secure_zone ? "true" : "false");
-	}else {
-		nfc_post_init(nfc_dev);
+	} else {
+		ret = nfc_post_init(nfc_dev);
+		if (ret) {
+			pr_err("NxpDrv: %s: nfc_post_init failed %d\n", __func__, ret);
+			goto err_post_init_failed;
+		}
 	}
 #else
 	nfc_dev->secure_zone = false;
-	nfc_post_init(nfc_dev);
+	ret = nfc_post_init(nfc_dev);
+	if (ret) {
+		pr_err("NxpDrv: %s: nfc_post_init failed %d\n", __func__, ret);
+		goto err_post_init_failed;
+	}
 #endif
 	device_init_wakeup(&client->dev, true);
 	i2c_set_clientdata(client, nfc_dev);
 	i2c_dev->irq_wake_up = false;
 	nfc_dev->is_ese_session_active = false;
 
+	ret = nfc_misc_register(nfc_dev, &nfc_i2c_dev_fops, DEV_COUNT,
+				NFC_CHAR_DEV_NAME, CLASS_NAME);
+	if (ret) {
+		pr_err("NxpDrv: %s: nfc_misc_register failed\n", __func__);
+		goto err_misc_register;
+	}
+
 	pr_info("NxpDrv: %s: probing nfc i2c success\n", __func__);
 	return 0;
 
-
+err_misc_register:
+	device_init_wakeup(&client->dev, false);
+	i2c_set_clientdata(client, NULL);
+err_post_init_failed:
+	if (nfc_dev->reg) {
+		nfc_ldo_unvote(nfc_dev);
+		regulator_put(nfc_dev->reg);
+		nfc_dev->reg = NULL;
+	}
+	free_irq(client->irq, nfc_dev);
+	if (gpio_is_valid(nfc_gpio->clkreq))
+		gpio_free(nfc_gpio->clkreq);
+	if (gpio_is_valid(nfc_gpio->dwl_req))
+		gpio_free(nfc_gpio->dwl_req);
+	if (gpio_is_valid(nfc_gpio->ven))
+		gpio_free(nfc_gpio->ven);
+	goto err_mutex_destroy;
 err_ldo_config_failed:
 	free_irq(client->irq, nfc_dev);
-err_nfc_misc_unregister:
-	nfc_misc_unregister(nfc_dev, DEV_COUNT);
 err_mutex_destroy:
 	mutex_destroy(&nfc_dev->dev_ref_mutex);
 	mutex_destroy(&nfc_dev->read_mutex);
 	mutex_destroy(&nfc_dev->write_mutex);
 err_free_gpio:
-	gpio_free_all(nfc_dev);
+	gpio_free(nfc_gpio->irq);
 	kfree(nfc_dev->write_kbuf);
 err_free_read_kbuf:
 	kfree(nfc_dev->read_kbuf);
@@ -493,12 +551,16 @@ int nfc_i2c_dev_remove(struct i2c_client *client)
 		pr_err("NxpDrv: %s: device doesn't exist anymore\n", __func__);
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
 		return -ENODEV;
+#else
+		return;
 #endif
 	}
 	if (nfc_dev->dev_ref_count > 0) {
 		pr_err("NxpDrv: %s: device already in use\n", __func__);
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
 		return -EBUSY;
+#else
+		return;
 #endif
 	}
 
@@ -543,6 +605,8 @@ int nfc_i2c_dev_suspend(struct device *device)
 		if (!enable_irq_wake(client->irq))
 			i2c_dev->irq_wake_up = true;
 	}
+	if (i2c_dev->pinctrl && i2c_dev->pinctrl_suspend)
+		pinctrl_select_state(i2c_dev->pinctrl, i2c_dev->pinctrl_suspend);
 	pr_debug("NxpDrv: %s: irq_wake_up = %d", __func__, i2c_dev->irq_wake_up);
 	return 0;
 }
@@ -565,6 +629,8 @@ int nfc_i2c_dev_resume(struct device *device)
 		if (!disable_irq_wake(client->irq))
 			i2c_dev->irq_wake_up = false;
 	}
+	if (i2c_dev->pinctrl && i2c_dev->pinctrl_active)
+		pinctrl_select_state(i2c_dev->pinctrl, i2c_dev->pinctrl_active);
 	pr_debug("NxpDrv: %s: irq_wake_up = %d", __func__, i2c_dev->irq_wake_up);
 	return 0;
 }

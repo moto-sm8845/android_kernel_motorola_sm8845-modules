@@ -49,8 +49,8 @@ int nfc_ese_pwr(struct nfc_dev *nfc_dev, unsigned long arg)
 		nfc_dev->is_ese_session_active = false;
 #ifdef NFC_SECURE_PERIPHERAL_ENABLED
 		if (nfc_dev->configs.CNSS_NFC_HW_SECURE_ENABLE == true) {
-			if(chk_eSE_pwr_off)
-			  up(&sem_eSE_pwr_off);
+			if (nfc_dev->chk_eSE_pwr_off)
+				up(&nfc_dev->sem_eSE_pwr_off);
 		}
 #endif
 	} else if (arg == ESE_POWER_STATE) {
@@ -109,6 +109,8 @@ int read_cold_reset_rsp(struct nfc_dev *nfc_dev, char *header)
 	int ret = -EPERM;
 	struct cold_reset *cold_rst = &nfc_dev->cold_reset;
 	char *rsp_buf = NULL;
+	unsigned long flags;
+	u8 cmd_oid;
 
 	if (cold_rst->rsp_len < COLD_RESET_RSP_LEN) {
 		dev_err(nfc_dev->nfc_device,
@@ -139,13 +141,16 @@ int read_cold_reset_rsp(struct nfc_dev *nfc_dev, char *header)
 			ret = -EIO;
 			goto error;
 		}
+		spin_lock_irqsave(&cold_rst->lock, flags);
+		cmd_oid = cold_rst->cmd_buf ? cold_rst->cmd_buf[1] : 0;
+		spin_unlock_irqrestore(&cold_rst->lock, flags);
 		/*
 		 * return failure, if packet is not a response packet or
 		 * if response's OID doesn't match with the CMD's OID
 		 */
 		if (!(rsp_buf[0] & NCI_RSP_PKT_TYPE) ||
-			(!cold_rst->cmd_buf) ||
-			(rsp_buf[1] != cold_rst->cmd_buf[1])) {
+			(!cmd_oid) ||
+			(rsp_buf[1] != cmd_oid)) {
 
 			dev_err(nfc_dev->nfc_device,
 				"%s: - invalid cold reset response 0x%x 0x%x\n",
@@ -207,6 +212,7 @@ error:
 int ese_cold_reset_ioctl(struct nfc_dev *nfc_dev, unsigned long arg)
 {
 	int ret;
+	unsigned long flags;
 	struct ese_ioctl_arg ioctl_arg;
 	struct ese_cold_reset_arg *cold_reset_arg = NULL;
 
@@ -338,7 +344,9 @@ int ese_cold_reset_ioctl(struct nfc_dev *nfc_dev, unsigned long arg)
 		goto err;
 	}
 
+	spin_lock_irqsave(&nfc_dev->cold_reset.lock, flags);
 	nfc_dev->cold_reset.rsp_pending = true;
+	spin_unlock_irqrestore(&nfc_dev->cold_reset.lock, flags);
 
 	/* check if NFC is enabled */
 	if (nfc_dev->cold_reset.is_nfc_enabled) {
@@ -396,6 +404,9 @@ int ese_cold_reset_ioctl(struct nfc_dev *nfc_dev, unsigned long arg)
 	ret = nfc_dev->cold_reset.status;
 
 err:
+	spin_lock_irqsave(&nfc_dev->cold_reset.lock, flags);
+	nfc_dev->cold_reset.rsp_pending = false;
+	spin_unlock_irqrestore(&nfc_dev->cold_reset.lock, flags);
 	if (nfc_dev->cold_reset.cmd_buf != NULL) {
 		kfree(nfc_dev->cold_reset.cmd_buf);
 		nfc_dev->cold_reset.cmd_buf = NULL;

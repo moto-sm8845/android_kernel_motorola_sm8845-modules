@@ -150,10 +150,6 @@ do { \
 	} \
 } while (0)
 
-#ifdef NFC_SECURE_PERIPHERAL_ENABLED
-static struct semaphore sem_eSE_pwr_off;
-static bool chk_eSE_pwr_off;
-#endif
 
 enum ese_ioctl_request {
 	/* eSE POWER ON */
@@ -296,6 +292,12 @@ struct nfc_dev {
 	union nqx_uinfo nqx_info;
 	/*secure zone state*/
 	bool secure_zone;
+	bool post_init_success;
+
+#ifdef NFC_SECURE_PERIPHERAL_ENABLED
+	struct semaphore sem_eSE_pwr_off;
+	bool chk_eSE_pwr_off;
+#endif
 
 #ifdef CONFIG_NFC_BOB1
 	/* NFC BOB1 nvmem cell*/

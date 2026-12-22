@@ -60,6 +60,7 @@ struct ese_ioctl_arg {
 /* Features specific Parameters */
 struct cold_reset {
 	wait_queue_head_t read_wq;
+	spinlock_t lock;
 	char *cmd_buf;
 	uint16_t cmd_len;
 	uint16_t rsp_len;

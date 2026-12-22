@@ -26,6 +26,7 @@
 
 #include <linux/i2c.h>
 #include <linux/version.h>
+#include <linux/pinctrl/consumer.h>
 
 #define NFC_I2C_DRV_STR   "qcom,sn-nci"	/*kept same as dts */
 #define NFC_I2C_DEV_ID	  "sn-i2c"
@@ -40,6 +41,9 @@ struct i2c_dev {
 	spinlock_t irq_enabled_lock;
 	/* NFC_IRQ wake-up state */
 	bool irq_wake_up;
+	struct pinctrl *pinctrl;
+	struct pinctrl_state *pinctrl_active;
+	struct pinctrl_state *pinctrl_suspend;
 };
 
 long nfc_i2c_dev_ioctl(struct file *pfile, unsigned int cmd, unsigned long arg);

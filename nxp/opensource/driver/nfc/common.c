@@ -73,7 +73,7 @@ int nfc_parse_dt(struct device *dev, struct platform_configs *nfc_configs,
 	nfc_gpio->clkreq = of_get_named_gpio(np, DTS_CLKREQ_GPIO_STR, 0);
 	if (!gpio_is_valid(nfc_gpio->clkreq)) {
 		   dev_err(dev, "NxpDrv: clkreq gpio invalid %d\n", nfc_gpio->clkreq);
-		   return -EINVAL;
+		   return nfc_gpio->clkreq == -EPROBE_DEFER ? -EPROBE_DEFER : -EINVAL;
         }
 
 #ifdef NFC_SECURE_PERIPHERAL_ENABLED
@@ -298,6 +298,7 @@ int nfc_misc_register(struct nfc_dev *nfc_dev,
 	nfc_dev->cold_reset.last_src_ese_prot = ESE_COLD_RESET_ORIGIN_NONE;
 
 	init_waitqueue_head(&nfc_dev->cold_reset.read_wq);
+	spin_lock_init(&nfc_dev->cold_reset.lock);
 
 	return 0;
 }
@@ -335,7 +336,7 @@ static int nfc_gpio_info(struct nfc_dev *nfc_dev, unsigned long arg)
 		gpios_status |= (value & GPIO_STATUS_MASK_BITS)<<(GPIO_POS_SHIFT_VAL*i);
 	}
 	ret = copy_to_user((uint32_t *) arg, &gpios_status, sizeof(value));
-	if (ret < 0) {
+	if (ret) {
 		pr_err("NxpDrv: %s : Unable to copy data from kernel space to user space", __func__);
 		return -EFAULT;
 	}
@@ -470,14 +471,13 @@ int nfc_post_init(struct nfc_dev *nfc_dev)
 #ifdef CONFIG_NFC_BOB1
 	struct i2c_dev *i2c_dev = &nfc_dev->i2c_dev;
 #endif
-	static int post_init_success;
 	struct platform_configs nfc_configs;
 	struct platform_gpio *nfc_gpio;
 
-	if(post_init_success)
-		return 0;
 	if (!nfc_dev)
 		return -ENODEV;
+	if (nfc_dev->post_init_success)
+		return 0;
 
 	memcpy(&nfc_configs, &nfc_dev->configs, sizeof(struct platform_configs));
 	nfc_gpio = &nfc_configs.gpio;
@@ -493,6 +493,8 @@ int nfc_post_init(struct nfc_dev *nfc_dev)
 	if (ret) {
 		pr_err("NxpDrv: %s: unable to request nfc firm downl gpio [%d]\n",
 			__func__, nfc_gpio->dwl_req);
+		gpio_free(nfc_gpio->ven);
+		return ret;
 	}
 
 #ifndef NFC_CLK_REQ_GPIO_WAKEUP
@@ -500,12 +502,16 @@ int nfc_post_init(struct nfc_dev *nfc_dev)
         ret = of_property_read_u32_index(nfc_dev->i2c_dev.client->dev.of_node, DTS_CLKREQ_GPIO_STR, 1, &clkreq_gpio);
         if (ret < 0) {
             pr_err("NxpDrv: %s Failed to read clkreq gipo number, ret: %d\n", __func__, ret);
+            gpio_free(nfc_gpio->dwl_req);
+            gpio_free(nfc_gpio->ven);
             return ret;
         }
         /* configure clkreq GPIO as wakeup capable */
         ret = msm_gpio_mpm_wake_set(clkreq_gpio, true);
         if (ret < 0) {
             pr_err("NxpDrv: %s Failed to setup clkreq gpio %d as wakeup capable, ret: %d\n", __func__, clkreq_gpio , ret);
+            gpio_free(nfc_gpio->dwl_req);
+            gpio_free(nfc_gpio->ven);
             return ret;
         } else {
                 pr_info("NxpDrv: %s clkreq gpio %d successfully setup for wakeup capable\n", __func__, clkreq_gpio);
@@ -531,10 +537,10 @@ int nfc_post_init(struct nfc_dev *nfc_dev)
 #ifdef NFC_SECURE_PERIPHERAL_ENABLED
 	/*Initialising sempahore to disbale NFC Ven GPIO only after eSE is power off flag is set */
 	if (nfc_dev->configs.CNSS_NFC_HW_SECURE_ENABLE == true) {
-		sema_init(&sem_eSE_pwr_off,0);
+		sema_init(&nfc_dev->sem_eSE_pwr_off, 0);
 	}
 #endif
-	post_init_success = 1;
+	nfc_dev->post_init_success = true;
 	pr_info("NxpDrv: %s success\n", __func__);
 	return 0;
 
@@ -635,10 +641,10 @@ int nfc_dynamic_protection_ioctl(struct nfc_dev *nfc_dev, unsigned long sec_zone
 		if(nfc_dev->cold_reset.is_nfc_enabled == false) {
 			pr_debug("NxpDrv: %s: value %d\n", __func__, gpio_get_value(nfc_gpio->ven));
 
-			chk_eSE_pwr_off = 1;
+			nfc_dev->chk_eSE_pwr_off = true;
 			/*check if eSE is active, if yes, wait max of 1sec, until it's inactive  */
 			if(nfc_dev->is_ese_session_active == true) {
-				if(down_timeout(&sem_eSE_pwr_off, msecs_to_jiffies(1000))) {
+				if(down_timeout(&nfc_dev->sem_eSE_pwr_off, msecs_to_jiffies(1000))) {
 					/*waited for 1sec yet eSE not turned off, so, ignoring eSE power off*/
 					pr_info("NxpDrv: Forcefull shutdown of eSE\n");
 				}
@@ -652,7 +658,7 @@ int nfc_dynamic_protection_ioctl(struct nfc_dev *nfc_dev, unsigned long sec_zone
 		}
 	}
 	else if(sec_zone_trans == 0) {
-		chk_eSE_pwr_off = 0;
+		nfc_dev->chk_eSE_pwr_off = false;
 		nfc_dev->secure_zone = false;
 
 		if(init_flag) {

@@ -212,6 +212,12 @@ static enum chip_types get_nfcc_chip_type(struct nfc_dev *nfc_dev)
 	}
 
 	if (rsp[0] == NCI_NTF) {
+		if (rsp[NCI_PAYLOAD_LEN_IDX] < 3 ||
+		    rsp[NCI_PAYLOAD_LEN_IDX] > NCI_RESET_NTF_LEN - NCI_HDR_LEN) {
+			pr_err("NxpDrv: %s - invalid reset ntf payload len %u\n",
+				__func__, rsp[NCI_PAYLOAD_LEN_IDX]);
+			goto err_disable_intr;
+		}
 		/* read version info from NCI Reset Notification */
 		rom_version = rsp[NCI_HDR_LEN + rsp[NCI_PAYLOAD_LEN_IDX] - 3];
 		major_version = rsp[NCI_HDR_LEN + rsp[NCI_PAYLOAD_LEN_IDX] - 2];
