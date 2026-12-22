@@ -1453,7 +1453,7 @@ static int set_product_id(struct anc_data *p_data, const void *arg) {
     return ret_val;
 }
 
-static int get_irq_pin_level(struct anc_data *p_data, uint8_t *pin_level) {
+static int get_irq_pin_level(struct anc_data *p_data, uint8_t __user *pin_level) {
     int ret_val = -1;
     int irq_pin_levl = 0;
     uint8_t irq_pin_levl_u8 = 0;
@@ -1473,9 +1473,9 @@ static int get_irq_pin_level(struct anc_data *p_data, uint8_t *pin_level) {
     ret_val = copy_to_user(pin_level, &irq_pin_levl_u8, sizeof(uint8_t));
     if (ret_val != 0) {
         ANC_LOGE("Failed to copy irq pin level from kernel to user");
-        return ret_val;
+        return -EFAULT;
     }
-    ANC_LOGD("get irq pin level:%d", *pin_level);
+    ANC_LOGD("get irq pin level:%d", irq_pin_levl_u8);
 
     return ret_val;
 }

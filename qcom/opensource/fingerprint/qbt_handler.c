@@ -759,7 +759,6 @@ static ssize_t qbt_read(struct file *filp, char __user *ubuf, size_t cnt, loff_t
 	drvdata = filp->private_data;
 	minor_no = iminor(filp->f_path.dentry->d_inode);
 	scratch_buf = &drvdata->scrath_buf;
-	memset(scratch_buf, 0, sizeof(*scratch_buf));
 
 	if (minor_no == MINOR_NUM_FD) {
 		if (cnt < sizeof(*scratch_buf)) {
@@ -793,6 +792,7 @@ static ssize_t qbt_read(struct file *filp, char __user *ubuf, size_t cnt, loff_t
 
 	if (minor_no == MINOR_NUM_FD) {
 		mutex_lock(&drvdata->fd_events_mutex);
+		memset(scratch_buf, 0, sizeof(*scratch_buf));
 
 		scratch_buf->num_events = kfifo_len(&drvdata->fd_events);
 
@@ -1386,15 +1386,10 @@ static int qbt_probe(struct platform_device *pdev)
 	mutex_init(&drvdata->fd_events_mutex);
 	mutex_init(&drvdata->ipc_events_mutex);
 
-	rc = qbt_dev_register(drvdata);
-	if (rc < 0) {
-		qbt_err("qbt_dev_register failed\n");
-		goto end;
-	}
 	rc = qbt_create_input_device(drvdata);
 	if (rc < 0) {
 		qbt_err("qbt_create_input_device failed\n");
-		goto err_input_device;
+		goto end;
 	}
 	INIT_KFIFO(drvdata->fd_events);
 	INIT_KFIFO(drvdata->ipc_events);
@@ -1415,7 +1410,8 @@ static int qbt_probe(struct platform_device *pdev)
 		goto err_irq;
 	}
 	drvdata->fd_gpio.irq_enabled = false;
-	disable_irq(drvdata->fd_gpio.irq);
+	if (drvdata->is_wuhb_connected)
+		disable_irq(drvdata->fd_gpio.irq);
 
 	rc = setup_ipc_irq(pdev, drvdata);
 	if (rc < 0) {
@@ -1442,16 +1438,21 @@ static int qbt_probe(struct platform_device *pdev)
 		qbt_err("Failed to register input handler: %d\n", rc);
 		goto err_input_handler;
 	}
+	rc = qbt_dev_register(drvdata);
+	if (rc < 0) {
+		qbt_err("qbt_dev_register failed\n");
+		goto err_dev_register;
+	}
 	qbt_info("Succeeded to register input handler, rc %d\n", rc);
 	return rc;
 
+err_dev_register:
+	input_unregister_handler(&qbt_touch_handler);
 err_input_handler:
 	device_init_wakeup(&pdev->dev, 0);
 err_device_wakeup:
 err_irq: // IRQs/GPIOs will be freed up automatically when the device is destroyed
 	qbt_unregister_input_device(drvdata);
-err_input_device:
-	qbt_dev_unregister(drvdata);
 end:
 
 	qbt_info("Exit rc %d\n", rc);
@@ -1465,13 +1466,17 @@ static void qbt_remove(struct platform_device *pdev)
 
 	struct qbt_drvdata *drvdata = platform_get_drvdata(pdev);
 
+	input_unregister_handler(&qbt_touch_handler);
+	cancel_work_sync(&drvdata->fd_touch.work);
+	cancel_work_sync(&drvdata->fd_gpio.work);
+	cancel_work_sync(&drvdata->fw_ipc.work);
+	qbt_unregister_input_device(drvdata);
+	qbt_dev_unregister(drvdata);
+	device_init_wakeup(&pdev->dev, 0);
+
 	mutex_destroy(&drvdata->mutex);
 	mutex_destroy(&drvdata->fd_events_mutex);
 	mutex_destroy(&drvdata->ipc_events_mutex);
-	qbt_dev_unregister(drvdata);
-
-	device_init_wakeup(&pdev->dev, 0);
-	input_unregister_handler(&qbt_touch_handler);
 
 	qbt_debug("Exit\n");
 }
@@ -1482,13 +1487,17 @@ static int qbt_remove(struct platform_device *pdev)
 
 	struct qbt_drvdata *drvdata = platform_get_drvdata(pdev);
 
+	input_unregister_handler(&qbt_touch_handler);
+	cancel_work_sync(&drvdata->fd_touch.work);
+	cancel_work_sync(&drvdata->fd_gpio.work);
+	cancel_work_sync(&drvdata->fw_ipc.work);
+	qbt_unregister_input_device(drvdata);
+	qbt_dev_unregister(drvdata);
+	device_init_wakeup(&pdev->dev, 0);
+
 	mutex_destroy(&drvdata->mutex);
 	mutex_destroy(&drvdata->fd_events_mutex);
 	mutex_destroy(&drvdata->ipc_events_mutex);
-	qbt_dev_unregister(drvdata);
-
-	device_init_wakeup(&pdev->dev, 0);
-	input_unregister_handler(&qbt_touch_handler);
 
 	qbt_debug("Exit\n");
 	return 0;
