@@ -22,7 +22,7 @@ int mmi_unit_info_init(void);
 void mmi_unit_info_exit(void);
 int mmi_boot_info_init(void);
 void mmi_boot_info_exit(void);
-int mmi_get_bootarg(char *key, char **value);
+int mmi_get_bootarg(char *key, char *out, size_t out_len);
 
 struct mmi_storage_info {
 	char type[16];	/* UFS or eMMC */

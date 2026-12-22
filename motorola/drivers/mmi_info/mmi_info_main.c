@@ -20,7 +20,6 @@
 #include "mmi_info.h"
 
 struct mmi_chosen_info mmi_chosen_data;
-static char *bootargs_str;
 
 /**
  *  mmi_device_is_available - check if a device is available for use
@@ -133,11 +132,14 @@ out:
 }
 EXPORT_SYMBOL(mmi_check_dynamic_device_node);
 
-static int mmi_get_bootarg_dt(char *key, char **value, char *prop, char *spl_flag)
+static int mmi_get_bootarg_dt(char *key, char *out, size_t out_len,
+			      char *prop, char *spl_flag)
 {
 	const char *bootargs_tmp = NULL;
+	char *buf = NULL;
 	char *idx = NULL;
 	char *kvpair = NULL;
+	char *value = NULL;
 	int err = 1;
 	struct device_node *n = of_find_node_by_path("/chosen");
 	size_t bootargs_tmp_len = 0;
@@ -149,39 +151,37 @@ static int mmi_get_bootarg_dt(char *key, char **value, char *prop, char *spl_fla
 		goto putnode;
 
 	bootargs_tmp_len = strlen(bootargs_tmp);
-	if (!bootargs_str) {
-		/* The following operations need a non-const
-		 * version of bootargs
-		 */
-		bootargs_str = kzalloc(bootargs_tmp_len + 1, GFP_KERNEL);
-		if (!bootargs_str)
-			goto putnode;
-	}
-	strscpy(bootargs_str, bootargs_tmp, bootargs_tmp_len + 1);
+	buf = kzalloc(bootargs_tmp_len + 1, GFP_KERNEL);
+	if (!buf)
+		goto putnode;
+	strscpy(buf, bootargs_tmp, bootargs_tmp_len + 1);
 
-	idx = strnstr(bootargs_str, key, strlen(bootargs_str));
+	idx = strnstr(buf, key, strlen(buf));
 	if (idx) {
 		kvpair = strsep(&idx, " ");
 		if (kvpair)
 			if (strsep(&kvpair, "=")) {
-				*value = strsep(&kvpair, spl_flag);
-				if (*value)
+				value = strsep(&kvpair, spl_flag);
+				if (value && out && out_len) {
+					strscpy(out, value, out_len);
 					err = 0;
+				}
 			}
 	}
 
+	kfree(buf);
 putnode:
 	of_node_put(n);
 err:
 	return err;
 }
 
-int mmi_get_bootarg(char *key, char **value)
+int mmi_get_bootarg(char *key, char *out, size_t out_len)
 {
 #ifdef CONFIG_BOOT_CONFIG
-	return mmi_get_bootarg_dt(key, value, "mmi,bootconfig", "\n");
+	return mmi_get_bootarg_dt(key, out, out_len, "mmi,bootconfig", "\n");
 #else
-	return mmi_get_bootarg_dt(key, value, "bootargs", " ");
+	return mmi_get_bootarg_dt(key, out, out_len, "bootargs", " ");
 #endif
 }
 
@@ -229,7 +229,6 @@ static void mmi_hw_info_exit(void)
 	mmi_ram_info_exit();
 	mmi_unit_info_exit();
 	mmi_boot_info_exit();
-	kfree(bootargs_str);
 }
 
 module_init(mmi_hw_info_init);
