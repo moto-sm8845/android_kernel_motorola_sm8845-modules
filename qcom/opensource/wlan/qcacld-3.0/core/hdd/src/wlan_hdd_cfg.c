@@ -639,7 +639,6 @@ QDF_STATUS hdd_update_mac_config(struct hdd_context *hdd_ctx)
 				macTable[intf].value = buffer_temp[intf];
 				i = 0;
 				intf++;
-				hdd_ctx->num_provisioned_addr++;
 				if (intf >= QDF_MAX_CONCURRENCY_PERSONA)
 					break;
 			}
@@ -661,6 +660,7 @@ QDF_STATUS hdd_update_mac_config(struct hdd_context *hdd_ctx)
 		hdd_err("Failed to parse MAC address from utag/bootargs");
 		goto config_exit;
 	}
+	hdd_ctx->num_provisioned_addr = intf;
 	hdd_populate_random_mac_addr(hdd_ctx, QDF_MAX_CONCURRENCY_PERSONA - intf);
 	qdf_mem_copy(&customMacAddr, &hdd_ctx->provisioned_mac_addr[0].bytes[0],
 			sizeof(tSirMacAddr));

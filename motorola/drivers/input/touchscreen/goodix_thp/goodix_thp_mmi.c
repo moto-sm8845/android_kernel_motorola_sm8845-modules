@@ -1756,12 +1756,16 @@ static int goodix_ts_mmi_force_enable_gesture_mode(struct device *dev, u16 gestu
 
 	default:
 		ts_info(core_data->ts_dev->dev, "unsupport gesture mode type");
+		mutex_unlock(&core_data->mode_lock);
+		return -EINVAL;
 	}
 
 	ts_info(core_data->ts_dev->dev, "Resend gesture type: 0x%02x", gesture_cmd);
 	ret = ts_dev->hw_ops->send_cmd(ts_dev, CMD_GESTURE, ~gesture_cmd);
 	if (unlikely(ret)) {
 		ts_err(ts_dev->dev, "send enter gesture cmd failed, ret %d", ret);
+	} else {
+		core_data->gesture_enable = gesture_cmd;
 	}
 
 	mutex_unlock(&core_data->mode_lock);

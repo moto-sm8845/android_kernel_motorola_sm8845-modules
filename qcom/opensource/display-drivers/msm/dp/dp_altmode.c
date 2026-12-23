@@ -137,6 +137,9 @@ static int dp_altmode_notify(void *priv, void *data, size_t len)
 	u8 pin, hpd_state, hpd_irq;
 	bool force_multi_func = altmode->dp_altmode.base.force_multi_func;
 
+	if (len < 9)
+		return -EINVAL;
+
 	port_index = payload[0];
 	orientation = payload[1];
 	dp_data = payload[8];
@@ -363,11 +366,11 @@ void dp_altmode_put(struct dp_hpd *dp_hpd)
 	altmode = container_of(dp_altmode, struct dp_altmode_private,
 			dp_altmode);
 
-	if (!IS_ERR_OR_NULL(altmode->amclient))
-		altmode_deregister_client(altmode->amclient);
-
 	if (!altmode->typec_bridge)
 		altmode_deregister_notifier(altmode->dev, altmode);
+
+	if (!IS_ERR_OR_NULL(altmode->amclient))
+		altmode_deregister_client(altmode->amclient);
 
 	kfree(altmode);
 }

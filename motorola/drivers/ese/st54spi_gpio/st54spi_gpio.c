@@ -54,6 +54,7 @@ struct st54spi_gpio_device {
 	/* GPIO for st54spi Reset pin (output) */
 	int gpiod_reset;
 	struct mutex lock;
+	bool is_open;
 };
 
 /** @brief   IOCTL function  to be used to set or get data from upper layer.
@@ -71,6 +72,12 @@ long st54spi_gpio_dev_ioctl(struct file *pfile, unsigned int cmd, unsigned long 
 
 	if (!st54spi_gpio_dev) {
 		pr_err("%s ENODEV! st54spi_gpio_dev is NULL\n", __func__);
+		return -ENODEV;
+	}
+
+	mutex_lock(&st54spi_gpio_dev->lock);
+	if (!st54spi_gpio_dev->is_open) {
+		mutex_unlock(&st54spi_gpio_dev->lock);
 		return -ENODEV;
 	}
 
@@ -95,6 +102,7 @@ long st54spi_gpio_dev_ioctl(struct file *pfile, unsigned int cmd, unsigned long 
 						__func__, cmd, arg);
 		ret = -ENOIOCTLCMD;
 	}
+	mutex_unlock(&st54spi_gpio_dev->lock);
 	return ret;
 }
 
@@ -119,7 +127,7 @@ static int st54spi_gpio_dev_open(struct inode *inode, struct file *pfile)
 	if (rc < 0) {
 		pr_err("%s: request gpio failed: %d\n", __func__, rc);
 		mutex_unlock(&st54spi_gpio_dev->lock);
-		return -EFAULT;
+		return rc;
 	}
 
 	rc = gpio_direction_output(st54spi_gpio_dev->gpiod_reset, 0);
@@ -127,10 +135,11 @@ static int st54spi_gpio_dev_open(struct inode *inode, struct file *pfile)
 		pr_err("%s: gpio cannot set the output %d\n", __func__, rc);
 		gpio_free(st54spi_gpio_dev->gpiod_reset);
 		mutex_unlock(&st54spi_gpio_dev->lock);
-		return -EFAULT;
+		return rc;
 	}
 #endif
 
+	st54spi_gpio_dev->is_open = true;
 	pfile->private_data = st54spi_gpio_dev;
 	mutex_unlock(&st54spi_gpio_dev->lock);
 	return 0;
@@ -143,10 +152,13 @@ static int st54spi_gpio_dev_release(struct inode *inode, struct file *pfile)
 #ifdef ESE_CONF_GPIO_OPEN_RELEASE
 	struct st54spi_gpio_device *st54spi_gpio_dev = pfile->private_data;
 
-	mutex_lock(&st54spi_gpio_dev->lock);
-	if (gpio_is_valid(st54spi_gpio_dev->gpiod_reset))
-		gpio_free(st54spi_gpio_dev->gpiod_reset);
-	mutex_unlock(&st54spi_gpio_dev->lock);
+	if (st54spi_gpio_dev) {
+		mutex_lock(&st54spi_gpio_dev->lock);
+		st54spi_gpio_dev->is_open = false;
+		if (gpio_is_valid(st54spi_gpio_dev->gpiod_reset))
+			gpio_free(st54spi_gpio_dev->gpiod_reset);
+		mutex_unlock(&st54spi_gpio_dev->lock);
+	}
 #endif
 	pr_info("%s: Device File Closed\n", __func__);
 	pfile->private_data = NULL;
@@ -188,7 +200,8 @@ static int st54spi_gpio_probe(struct platform_device *pdev)
 	st54spi_gpio_dev->gpiod_reset = of_get_named_gpio(np, "gpio-power_nreset", 0);
 	if (!gpio_is_valid(st54spi_gpio_dev->gpiod_reset)) {
 		pr_err("%s : Unable to request gpio-power_nreset\n", __func__);
-		rc = -EFAULT;
+		rc = st54spi_gpio_dev->gpiod_reset == -EPROBE_DEFER ?
+			-EPROBE_DEFER : -EFAULT;
 		goto fail_gpio;
 	}
 
@@ -213,11 +226,26 @@ static int st54spi_gpio_probe(struct platform_device *pdev)
 	}
 
 	cdev_init(&st54spi_gpio_dev->c_dev, &st54spi_gpio_dev_fops);
+	st54spi_gpio_dev->c_dev.owner = THIS_MODULE;
 	rc = cdev_add(&st54spi_gpio_dev->c_dev, st54spi_gpio_dev->st54spi_gpio_dev_t, 1);
 	if (rc) {
 		pr_err("%s: Error calling cdev_add: %d\n", __func__, rc);
 		goto fail_cdev_add;
 	}
+
+#ifdef ESE_CONF_GPIO_PROBE_REMOVE
+	rc = gpio_request(st54spi_gpio_dev->gpiod_reset, "gpio-power_nreset");
+	if (rc < 0) {
+		pr_err("%s: request gpio failed: %d\n", __func__, rc);
+		goto fail_gpiod_get;
+	}
+
+	rc = gpio_direction_output(st54spi_gpio_dev->gpiod_reset, 0);
+	if (rc < 0) {
+		pr_err("%s: gpio cannot set the output %d\n", __func__, rc);
+		goto fail_gpiod_request;
+	}
+#endif
 
 	st54spi_gpio_dev->device = device_create(st54spi_gpio_dev->class,
 							NULL, st54spi_gpio_dev->st54spi_gpio_dev_t,
@@ -228,22 +256,6 @@ static int st54spi_gpio_probe(struct platform_device *pdev)
 		goto fail_device_create;
 	}
 
-#ifdef ESE_CONF_GPIO_PROBE_REMOVE
-	rc = gpio_request(st54spi_gpio_dev->gpiod_reset, "gpio-power_nreset");
-	if (rc < 0) {
-		pr_err("%s: request gpio failed: %d\n", __func__, rc);
-		rc = -EFAULT;
-		goto fail_gpiod_get;
-	}
-
-	rc = gpio_direction_output(st54spi_gpio_dev->gpiod_reset, 0);
-	if (rc < 0) {
-		pr_err("%s: gpio cannot set the output %d\n", __func__, rc);
-		rc = -EFAULT;
-		goto fail_gpiod_request;
-	}
-#endif
-
 	return 0;
 
 #ifdef ESE_CONF_GPIO_PROBE_REMOVE
@@ -251,7 +263,6 @@ fail_gpiod_request:
 	gpio_free(st54spi_gpio_dev->gpiod_reset);
 fail_gpiod_get:
 #endif
-	device_destroy(st54spi_gpio_dev->class, st54spi_gpio_dev->st54spi_gpio_dev_t);
 fail_device_create:
 	cdev_del(&st54spi_gpio_dev->c_dev);
 fail_cdev_add:

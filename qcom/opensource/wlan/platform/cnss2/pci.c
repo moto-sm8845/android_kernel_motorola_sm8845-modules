@@ -1232,12 +1232,12 @@ static int cnss_mhi_find_next_file_offset(struct image_info *rddm_image,
 	while (info->file_size) {
 		info->seg_idx++;
 		if (info->seg_idx == rddm_image->entries) {
-			cnss_pr_err("invalid size for file %s\n",
+			cnss_pr_err("invalid size for file %.20s\n",
 				    table_info->file_name);
 			return -EINVAL;
 		}
 		if (!mhi_buf[info->seg_idx].buf) {
-			cnss_pr_err("invalid segment %u for file %s\n",
+			cnss_pr_err("invalid segment %u for file %.20s\n",
 				    info->seg_idx, table_info->file_name);
 			return -EINVAL;
 		}

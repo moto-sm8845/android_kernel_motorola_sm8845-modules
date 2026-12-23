@@ -82,8 +82,6 @@ int cal_map[] = {
 	offsetof(struct cal_result_t, threshold_l),
 	offsetof(struct cal_result_t, bias),
 	offsetof(struct cal_result_t, offset[0]),
-	offsetof(struct cal_result_t, offset[1]),
-	offsetof(struct cal_result_t, offset[2]),
 	offsetof(struct cal_result_t, factor),
 	offsetof(struct cal_result_t, range),
 };

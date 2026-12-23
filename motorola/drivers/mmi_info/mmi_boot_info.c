@@ -76,12 +76,12 @@ static char bootmode[BOOTMODE_MAX_LEN];
 
 static void mmi_bootarg_setup(void)
 {
-	char *s;
+	char s[128];
 
-	if (mmi_get_bootarg("androidboot.bootreason=", &s) == 0)
+	if (mmi_get_bootarg("androidboot.bootreason=", s, sizeof(s)) == 0)
 		strscpy(bootreason, s, BOOTREASON_MAX_LEN);
 
-	if (mmi_get_bootarg("androidboot.mode=", &s) == 0)
+	if (mmi_get_bootarg("androidboot.mode=", s, sizeof(s)) == 0)
 		strscpy(bootmode, s, BOOTMODE_MAX_LEN);
 }
 

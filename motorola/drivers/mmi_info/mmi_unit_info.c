@@ -44,24 +44,24 @@ static char androidboot_radio_str[RADIO_MAX_LEN];
 
 static void mmi_bootarg_setup(void)
 {
-	char *s;
+	char s[128];
 
-	if (mmi_get_bootarg("androidboot.radio=", &s) == 0) {
+	if (mmi_get_bootarg("androidboot.radio=", s, sizeof(s)) == 0) {
 		if (kstrtouint(s, 16, &androidboot_radio) < 0)
 			androidboot_radio = 0;
 		strscpy(androidboot_radio_str, s, RADIO_MAX_LEN);
 	}
 
-	if (mmi_get_bootarg("androidboot.device=", &s) == 0)
+	if (mmi_get_bootarg("androidboot.device=", s, sizeof(s)) == 0)
 		strscpy(androidboot_device, s, ANDROIDBOOT_DEVICE_MAX_LEN);
 
-	if (mmi_get_bootarg("androidboot.baseband=", &s) == 0)
+	if (mmi_get_bootarg("androidboot.baseband=", s, sizeof(s)) == 0)
 		strscpy(baseband, s, BASEBAND_MAX_LEN);
 
-	if (mmi_get_bootarg("androidboot.carrier=", &s) == 0)
+	if (mmi_get_bootarg("androidboot.carrier=", s, sizeof(s)) == 0)
 		strscpy(carrier, s, CARRIER_MAX_LEN);
 
-	if (mmi_get_bootarg("androidboot.serialno=", &s) == 0)
+	if (mmi_get_bootarg("androidboot.serialno=", s, sizeof(s)) == 0)
 		strscpy(serialno, s, SERIALNO_MAX_LEN);
 }
 
