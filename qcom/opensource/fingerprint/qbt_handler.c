@@ -126,10 +126,14 @@ struct qbt_drvdata {
 	bool						is_wuhb_connected;
 	struct fd_userspace_buf				       scrath_buf;
 	atomic_t					wakelock_acquired;
+	uint32_t					     tp_res_boost;
 
 	DECLARE_KFIFO(fd_events, struct fd_event, MAX_FW_EVENTS);
 	DECLARE_KFIFO(ipc_events, struct ipc_event, MAX_FW_EVENTS);
 };
+
+static struct fd_event g_last_finger_event;
+static bool g_report_fd_down;
 
 // Function to acquire the wakelock
 static void qbt_acquire_wakelock(struct qbt_drvdata *drvdata, unsigned int timeout_ms)
@@ -215,10 +219,12 @@ static void qbt_touch_report_event(struct input_handle *handle,
 	struct touch_event *event = NULL;
 	static bool report_event = true;
 
-	if (type != EV_SYN && type != EV_ABS) {
-		qbt_err("Invalid type\n");
+	if (type != EV_SYN && type != EV_ABS)
 		return;
-	}
+
+	if (type == EV_ABS && (code == ABS_MT_POSITION_X || code == ABS_MT_POSITION_Y) &&
+			drvdata->tp_res_boost > 1)
+		value /= drvdata->tp_res_boost;
 
 	if (fd_touch->current_slot >= MT_MAX_FINGERS) {
 		qbt_warn("Touch event current slot: %d received out of bound\n",
@@ -292,7 +298,6 @@ static bool qbt_touch_filter_aoi_region(struct touch_event *event,
 {
 	if (event->X < config->left || event->X > config->right || event->Y < config->top ||
 			event->Y > config->bottom) {
-		qbt_info("Exit: False\n");
 		return false;
 	} else {
 		qbt_info("Exit: True\n");
@@ -401,8 +406,17 @@ static void qbt_touch_work_func(struct work_struct *work)
 					qbt_info("INTR2 GPIO not available\n");
 			}
 		}
-		if (config->touch_fd_enable)
-			qbt_fd_report_event(drvdata, &finger_event);
+		mutex_lock(&drvdata->mutex);
+		memcpy(&g_last_finger_event, &finger_event, sizeof(finger_event));
+		if (finger_event.state == QBT_EVENT_FINGER_UP) {
+			g_report_fd_down = false;
+			if (config->touch_fd_enable)
+				qbt_fd_report_event(drvdata, &finger_event);
+		} else {
+			if (config->touch_fd_enable && g_report_fd_down)
+				qbt_fd_report_event(drvdata, &finger_event);
+		}
+		mutex_unlock(&drvdata->mutex);
 	}
 	qbt_release_wakelock(drvdata);
 	qbt_debug("Exit\n");
@@ -705,6 +719,15 @@ static long qbt_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		else
 			qbt_info("INTR2 GPIO is not available\n");
 
+		break;
+	}
+	case QBT_REPORT_FD_DOWN:
+	{
+		if (g_last_finger_event.state != QBT_EVENT_FINGER_UP) {
+			g_last_finger_event.state = QBT_EVENT_FINGER_DOWN;
+			qbt_fd_report_event(drvdata, &g_last_finger_event);
+		}
+		g_report_fd_down = true;
 		break;
 	}
 	default:
@@ -1372,6 +1395,21 @@ static int qbt_probe(struct platform_device *pdev)
 
 	drvdata->dev = &pdev->dev;
 	platform_set_drvdata(pdev, drvdata);
+
+	{
+		struct device_node *tp_node = of_parse_phandle(pdev->dev.of_node, "qcom,tp-boost", 0);
+
+		if (tp_node) {
+			if (of_property_read_u32(tp_node, "mmi,resolution_boost",
+					&drvdata->tp_res_boost) < 0 || !drvdata->tp_res_boost)
+				drvdata->tp_res_boost = 1;
+			of_node_put(tp_node);
+			qbt_info("tp_res_boost: %d\n", drvdata->tp_res_boost);
+		} else {
+			qbt_err("tp node not found\n");
+			drvdata->tp_res_boost = 1;
+		}
+	}
 
 	rc = qbt_read_device_tree(pdev, drvdata);
 	if (rc < 0) {

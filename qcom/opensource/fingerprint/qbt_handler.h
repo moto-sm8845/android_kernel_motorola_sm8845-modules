@@ -26,6 +26,7 @@
 
 #define QBT_INTR2_TEST            111
 #define QBT_CONFIGURE_TOUCH_FD_V3 112
+#define QBT_REPORT_FD_DOWN        120
 
 /*
  * enum qbt_finger_events -
