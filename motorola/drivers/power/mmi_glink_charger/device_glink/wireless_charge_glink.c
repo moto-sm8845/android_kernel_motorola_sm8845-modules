@@ -11,6 +11,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/delay.h>
 #include <linux/power_supply.h>
 #include <linux/notifier.h>
 #include "../mmi_glink_core.h"
@@ -247,7 +248,22 @@ static ssize_t tx_mode_store(struct device *dev,
 	r = qti_charger_set_property(OEM_PROP_WLS_TX_MODE,
 				&tx_mode,
 				sizeof(tx_mode));
-	chg->tx_mode = tx_mode;
+	if (!r) {
+		u32 cur_mode = 0;
+		u32 target = !!tx_mode;
+		int retry;
+
+		/* Wait for ADSP to finish transitioning wireless TX mode. */
+		for (retry = 0; retry < 30; retry++) {
+			if (!qti_charger_get_property(OEM_PROP_WLS_TX_MODE,
+						      &cur_mode,
+						      sizeof(cur_mode)) &&
+			    !!cur_mode == target)
+				break;
+			msleep(50);
+		}
+		chg->tx_mode = cur_mode;
+	}
 	if (chg->wls_dev_psy)
 		sysfs_notify(&chg->wls_dev_psy->dev.parent->kobj, NULL, "tx_mode");
 
