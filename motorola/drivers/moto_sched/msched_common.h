@@ -87,7 +87,9 @@ do {										\
 #define UX_TYPE_IO_PRIO_1			(1 << 22)
 #define UX_TYPE_IO_PRIO_2			(1 << 23)
 #define UX_TYPE_MDPF				(1 << 24)
-#define UX_TYPE_INHERIT_FUTEX		(1 << 25)
+#define UX_TYPE_FG_UI				(1 << 25)
+#define UX_TYPE_SPECIFIC_ANIMATOR		(1 << 26)
+#define UX_TYPE_INHERIT_FUTEX		(1 << 27)
 
 /* define for UX scene type, keep same as the define in java file */
 #define UX_SCENE_LAUNCH				(1 << 0)
@@ -208,7 +210,7 @@ static inline bool is_heavy_scene(void) {
 static inline unsigned long moto_task_util(struct task_struct *p)
 {
 #if IS_ENABLED(CONFIG_SCHED_WALT)
-	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	return wts->demand_scaled;
 #else
 	return READ_ONCE(p->se.avg.util_avg);
@@ -336,5 +338,16 @@ static inline void task_clr_inherit_info(struct task_struct *p, int type)
 	if (!(mts->ux_type & (UX_TYPE_INHERIT_LOCK | UX_TYPE_INHERIT_BINDER)))
 		mts->inherit_prio = 0;
 }
+
+/* msched_boost functions */
+extern int moto_boost_init(void);
+extern void moto_boost_exit(void);
+struct file;
+extern ssize_t moto_boost_proc_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos);
+extern ssize_t moto_boost_proc_read(struct file *file, char __user *buf, size_t count, loff_t *ppos);
+extern ssize_t moto_boost_time_proc_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos);
+extern ssize_t moto_boost_time_proc_read(struct file *file, char __user *buf, size_t count, loff_t *ppos);
+extern ssize_t moto_deboost_proc_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos);
+extern ssize_t moto_deboost_proc_read(struct file *file, char __user *buf, size_t count, loff_t *ppos);
 
 #endif /* _MOTO_SCHED_COMMON_H_ */

@@ -46,14 +46,26 @@
 #include <linux/slab.h>
 #include <linux/kref.h>
 #include <linux/mm.h>
+#include <linux/sched/prio.h>
 
 #define MS_TO_NS (1000000)
 #define MAX_INHERIT_GRAN ((u64)(64 * MS_TO_NS))
 
+#ifdef MOTO_SCHED_USE_VENDOR_REQUEUE
+#if IS_ENABLED(CONFIG_SCHED_MOTO_UNFAIR)
+#if IS_ENABLED(CONFIG_SCHED_WALT)
+extern void walt_cfs_update_mvp_prio(struct rq *rq, struct task_struct *p);
+#endif
+#if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
+extern void vip_update_mvp_prio(struct rq *rq, struct task_struct *p);
+#endif
+#endif
+#endif
+
 static inline bool task_in_top_app_group(struct task_struct *p)
 {
 #if IS_ENABLED(CONFIG_SCHED_WALT)
-	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	return (rcu_access_pointer(wts->grp) != NULL);
 #else
 	return get_task_cgroup_id(p) == CGROUP_TOP_APP;
@@ -163,7 +175,7 @@ void task_ux_type_set(int pid, int ux_type) {
 			global_audioapp_tgid = ux_task->tgid;
 		} else if (ux_type & UX_TYPE_CAMERAAPP) {
 			global_camera_tgid = ux_task->tgid;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0) || LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0))
 		} else if (ux_type & UX_TYPE_IO_PRIO_1) {
 			set_task_ioprio(ux_task, IOPRIO_PRIO_VALUE(IOPRIO_CLASS_RT, IOPRIO_NORM)); // use rt-4 for UX_TYPE_IO_PRIO_1
 		} else if (ux_type & UX_TYPE_IO_PRIO_2) {
@@ -194,7 +206,7 @@ void task_ux_type_clear(int pid, int ux_type) {
 			global_audioapp_tgid = -1;
 		} else if (ux_type & UX_TYPE_CAMERAAPP) {
 			global_camera_tgid = -1;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0) || LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0))
 		} else if (ux_type & (UX_TYPE_IO_PRIO_1|UX_TYPE_IO_PRIO_2)) {
 			set_task_ioprio(ux_task, IOPRIO_PRIO_VALUE(IOPRIO_CLASS_BE, IOPRIO_BE_NORM));
 #endif
@@ -258,10 +270,14 @@ int task_get_mvp_prio(struct task_struct *p, bool with_inherit)
 					|| (is_heavy_scene() && is_scene(UX_SCENE_AUDIO) && p->prio <=120)))))
 		prio = UX_PRIO_AUDIO;
 	// input & animation & low latency binder
-	else if (ux_type & (UX_TYPE_INPUT|UX_TYPE_ANIMATOR|UX_TYPE_LOW_LATENCY_BINDER|UX_TYPE_GESTURE_MONITOR))
+	else if (ux_type & (UX_TYPE_INPUT|UX_TYPE_ANIMATOR|
+				UX_TYPE_SPECIFIC_ANIMATOR|
+				UX_TYPE_LOW_LATENCY_BINDER|UX_TYPE_GESTURE_MONITOR))
 		prio = UX_PRIO_ANIMATOR;
 	// main & render thread of top app, launcher and top UI.
-	else if (ux_type & (UX_TYPE_TOPAPP|UX_TYPE_LAUNCHER|UX_TYPE_TOPUI) || p->pid == atomic_read(&global_boost_pid))
+	else if (ux_type & (UX_TYPE_TOPAPP|UX_TYPE_LAUNCHER|UX_TYPE_TOPUI) ||
+			((ux_type & UX_TYPE_FG_UI) && task_in_top_app_group(p)) ||
+			p->pid == atomic_read(&global_boost_pid))
 		prio = UX_PRIO_TOPAPP;
 	else if (is_enabled(UX_ENABLE_KSWAPD) && (ux_type & UX_TYPE_KSWAPD))
 		prio = UX_PRIO_KSWAPD;
@@ -367,7 +383,7 @@ void binder_inherit_ux_type(struct task_struct *task) {
 }
 EXPORT_SYMBOL(binder_inherit_ux_type);
 
-void binder_inherit_ux_type_from_client(struct task_struct *server_task, struct task_struct *client_task) {
+static void __maybe_unused binder_inherit_ux_type_from_client(struct task_struct *server_task, struct task_struct *client_task) {
 	if (is_enabled(UX_ENABLE_BINDER)
 			&& !task_has_ux_type(server_task, UX_TYPE_INHERIT_BINDER)
 			&& task_is_important_ux(client_task)) {
@@ -419,8 +435,8 @@ EXPORT_SYMBOL(binder_inherit_boost);
 
 void binder_clear_inherited_ux_type(struct task_struct *task) {
 	if (is_enabled(UX_ENABLE_BINDER)
-			&& task_has_ux_type(task, UX_TYPE_INHERIT_BINDER)) {
-		task_clr_inherit_info(task, UX_TYPE_INHERIT_BINDER);
+			&& task_has_ux_type(task, UX_TYPE_INHERIT_BINDER | UX_TYPE_LOW_LATENCY_BINDER)) {
+		task_clr_inherit_info(task, UX_TYPE_INHERIT_BINDER | UX_TYPE_LOW_LATENCY_BINDER);
 
 		trace_binder_inherit_ux_type(task, task_get_ux_type(task), false);
 	}
@@ -498,16 +514,31 @@ static void android_vh_dup_task_struct(void *unused, struct task_struct *task, s
 }
 #endif
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0))
+static inline bool task_is_delayed(struct task_struct *p)
+{
+	return p->se.sched_delayed;
+}
+#endif
+
 static void
 ux_changed_fair(struct rq *rq, struct task_struct *p, bool is_added_uxtype)
 {
 	if (!task_on_rq_queued(p))
 		return;
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0))
+	if (rq->cfs.nr_queued == 1)
+#else
 	if (rq->cfs.nr_running == 1)
+#endif
 		return;
 
+#ifdef CONFIG_SCHED_PROXY_EXEC
+	if (task_current_donor(rq, p)) {
+#else
 	if (task_current(rq, p)) {
+#endif
 		if (!is_added_uxtype)
 			resched_curr(rq);
 	} else
@@ -534,14 +565,30 @@ bool resched_task(struct task_struct *p, bool is_added_uxtype) {
 	if (unlikely(!p))
 		return false;
 
-	if (fair_policy(p->policy)) {
+	if (fair_policy(READ_ONCE(p->policy)) && READ_ONCE(p->prio) >= MAX_RT_PRIO) {
 		get_task_struct(p);
 
 		rq = task_rq_lock(p, &rf);
 		update_rq_clock(rq);
 
 		queued = task_on_rq_queued(p);
+		#ifdef CONFIG_SCHED_PROXY_EXEC
+		running = task_current_donor(rq, p);
+		#else
 		running = task_current(rq, p);
+		#endif
+#ifdef MOTO_SCHED_USE_VENDOR_REQUEUE
+		#if IS_ENABLED(CONFIG_SCHED_MOTO_UNFAIR)
+		trace_msched_resched_task(p, is_added_uxtype, queued, running);
+		#if IS_ENABLED(CONFIG_SCHED_WALT)
+		walt_cfs_update_mvp_prio(rq, p);
+		#endif
+		#if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
+		vip_update_mvp_prio(rq, p);
+		#endif
+		#endif
+#else
+		trace_msched_resched_task(p, is_added_uxtype, queued, running);
 
 		if (queued)
 			deactivate_task(rq, p, DEQUEUE_SAVE | DEQUEUE_NOCLOCK);
@@ -552,6 +599,7 @@ bool resched_task(struct task_struct *p, bool is_added_uxtype) {
 			activate_task(rq, p, ENQUEUE_RESTORE | ENQUEUE_NOCLOCK);
 		if (running)
 			set_next_task(rq, p);
+#endif
 
 		ux_changed_fair(rq, p, is_added_uxtype);
 
@@ -822,6 +870,7 @@ static void android_vh_binder_proc_transaction_finish(void *unused, struct binde
 }
 #endif
 
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0))
 #define per_cpu_sum(var)                                                \
 ({                                                                      \
 	typeof(var) __sum = 0;                                          \
@@ -837,6 +886,24 @@ static bool percpu_is_writer_waiting_locked(struct percpu_rw_semaphore *sem)
 	return per_cpu_sum(*sem->read_count) != 0 && atomic_read(&sem->block);
 }
 
+
+static void lock_protect_percpu_rwsem_pre_boost(struct percpu_rw_semaphore *sem, bool try)
+{
+	if (unlikely(!locking_opt_enable()))
+		return;
+	if (!atomic_read(&sem->block)) {
+		return;
+	}
+	if (sem == &cgroup_threadgroup_rwsem && !try) {
+		struct moto_task_struct *waiter_mts = get_moto_task_struct(current);
+		if (!IS_ERR_OR_NULL(waiter_mts)) {
+			waiter_mts->boost_kernel_start = jiffies_to_nsecs(jiffies);
+			task_add_ux_type(current, UX_TYPE_KERNEL);
+			trace_sched_percpu_rwsem_starttime(current, 0, true, task_get_ux_type(current), task_get_mvp_prio(current, true));
+		}
+	}
+}
+
 static void android_vh_percpu_rwsem_down_read_preempt_handler(
 		void *unused,
 		struct percpu_rw_semaphore *sem,
@@ -846,6 +913,7 @@ static void android_vh_percpu_rwsem_down_read_preempt_handler(
 	if (unlikely(!sem || !ret))
 		return;
 
+	lock_protect_percpu_rwsem_pre_boost(sem, try);
 	if (!is_enabled(UX_ENABLE_PERCPU_RWSEM)) {
 		trace_percpu_rwsem_down_read_preempt(sem, try, *ret);
 		return;
@@ -904,6 +972,7 @@ static void android_vh_percpu_rwsem_up_write_handler(
 {
 	trace_percpu_rwsem_up_write(sem);
 }
+#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
 static void msched_anon_vma_name_free(struct kref *kref)
@@ -956,16 +1025,19 @@ void register_vendor_comm_hooks(void)
 #if IS_ENABLED(CONFIG_MOTO_ENABLE_MDPF)
 	msched_uclamp_register_vendor_comm_hooks();
 #endif
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
 	register_trace_android_vh_binder_proc_transaction_finish(
 		android_vh_binder_proc_transaction_finish, NULL);
 #endif
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0))
 	register_trace_android_vh_percpu_rwsem_down_read(
 		android_vh_percpu_rwsem_down_read_preempt_handler, NULL);
 	register_trace_android_rvh_percpu_rwsem_wait_complete(
 		android_rvh_percpu_rwsem_wait_complete_handler, NULL);
 	register_trace_android_vh_percpu_rwsem_up_write(
 		android_vh_percpu_rwsem_up_write_handler, NULL);
+#endif
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
 	register_trace_android_rvh_pr_set_vma_name_bypass(
 		android_rvh_pr_set_vma_name_bypass, NULL);
