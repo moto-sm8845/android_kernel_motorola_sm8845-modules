@@ -24,6 +24,7 @@ moto_ddk_module(
         "//vendor/motorola/sm8845:avr_touchscreen_enabled": [
             "CONFIG_TOUCHCLASS_MMI_FORCE_ENABLE_GESTURES",
             "CONFIG_HIGH_REPORT_RATE_FOLLOWS_SWIPE_RESPONSIVENESS",
+            "CONFIG_SPECIFY_CORNER_SUPPRESSION_TYPE",
         ],
         "//conditions:default": [],
     }),
